@@ -14,6 +14,7 @@
 ## Normal Mode (hold _alt_ then press _e_, or hold _alt_ then press _capslock_)
 
 - Press mouse buttons with _m_ (left button), _,_ (middle button), _._ (right button).
+- Hold _shift_ or _ctrl_ while pressing _m_ for shifted or ctrl left-clicks.
 - Toggle left mouse button with _n_.
 - Click then deactivate with _b_.
 - Scroll vertically with _j_ (down) and _k_ (up).

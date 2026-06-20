@@ -55,7 +55,7 @@ public class WindowsKeyboard {
                info.dwExtraInfo.longValue() == SEND_INPUT_EXTRA_INFO;
     }
 
-    private static BaseTSD.ULONG_PTR sendInputExtraInfo() {
+    static BaseTSD.ULONG_PTR sendInputExtraInfo() {
         return new BaseTSD.ULONG_PTR(SEND_INPUT_EXTRA_INFO);
     }
 
@@ -126,6 +126,10 @@ public class WindowsKeyboard {
     }
 
     private static final Set<Key> userPressedKeys = new HashSet<>();
+
+    public static boolean userPressed(Key key) {
+        return userPressedKeys.contains(key);
+    }
 
     /**
      * When we inject -leftalt while the user physically holds alt, some apps (e.g.

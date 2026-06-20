@@ -161,9 +161,19 @@ public class WindowsMouse {
      * 	at mousemaster.CommandRunner.run(CommandRunner.java:38)
      */
     private static final Executor buttonExecutor = Executors.newSingleThreadExecutor();
+    private static Key syntheticShiftForLeftPress;
 
     public static void pressLeft() {
-        buttonExecutor.execute(() -> sendInput(0, 0, 0, ExtendedUser32.MOUSEEVENTF_LEFTDOWN));
+        buttonExecutor.execute(() -> {
+            Key shiftKey = pressedShiftKey();
+            if (shiftKey != null && syntheticShiftForLeftPress == null) {
+                syntheticShiftForLeftPress = shiftKey;
+                sendKeyboardAndMouseInput(shiftKey, true, ExtendedUser32.MOUSEEVENTF_LEFTDOWN);
+            }
+            else {
+                sendInput(0, 0, 0, ExtendedUser32.MOUSEEVENTF_LEFTDOWN);
+            }
+        });
     }
 
     public static void pressMiddle() {
@@ -175,7 +185,16 @@ public class WindowsMouse {
     }
 
     public static void releaseLeft() {
-        buttonExecutor.execute(() -> sendInput(0, 0, 0, ExtendedUser32.MOUSEEVENTF_LEFTUP));
+        buttonExecutor.execute(() -> {
+            if (syntheticShiftForLeftPress != null) {
+                Key shiftKey = syntheticShiftForLeftPress;
+                syntheticShiftForLeftPress = null;
+                sendMouseAndKeyboardInput(ExtendedUser32.MOUSEEVENTF_LEFTUP, shiftKey, false);
+            }
+            else {
+                sendInput(0, 0, 0, ExtendedUser32.MOUSEEVENTF_LEFTUP);
+            }
+        });
     }
 
     public static void releaseMiddle() {
@@ -219,6 +238,60 @@ public class WindowsMouse {
         WinUser.INPUT[] pInputs = {input};
         int size = input.size();
         User32.INSTANCE.SendInput(nInputs, pInputs, size);
+    }
+
+    private static Key pressedShiftKey() {
+        if (WindowsKeyboard.userPressed(Key.leftshift))
+            return Key.leftshift;
+        if (WindowsKeyboard.userPressed(Key.rightshift))
+            return Key.rightshift;
+        return null;
+    }
+
+    private static void sendKeyboardAndMouseInput(Key key, boolean keyPress,
+                                                  int mouseEventFlag) {
+        WinUser.INPUT[] inputs = (WinUser.INPUT[]) new WinUser.INPUT().toArray(2);
+        fillKeyboardInput(inputs[0], key, keyPress);
+        fillMouseInput(inputs[1], mouseEventFlag);
+        User32.INSTANCE.SendInput(new WinDef.DWORD(inputs.length), inputs,
+                inputs[0].size());
+    }
+
+    private static void sendMouseAndKeyboardInput(int mouseEventFlag, Key key,
+                                                  boolean keyPress) {
+        WinUser.INPUT[] inputs = (WinUser.INPUT[]) new WinUser.INPUT().toArray(2);
+        fillMouseInput(inputs[0], mouseEventFlag);
+        fillKeyboardInput(inputs[1], key, keyPress);
+        User32.INSTANCE.SendInput(new WinDef.DWORD(inputs.length), inputs,
+                inputs[0].size());
+    }
+
+    private static void fillMouseInput(WinUser.INPUT input, int eventFlag) {
+        input.type = new WinDef.DWORD(WinUser.INPUT.INPUT_MOUSE);
+        WinUser.MOUSEINPUT mouseInput = new WinUser.MOUSEINPUT();
+        input.input.mi = mouseInput;
+        input.input.setType(WinUser.MOUSEINPUT.class);
+        mouseInput.dx = new WinDef.LONG(0);
+        mouseInput.dy = new WinDef.LONG(0);
+        mouseInput.mouseData = new WinDef.DWORD(0);
+        mouseInput.dwFlags = new WinDef.DWORD(eventFlag);
+        mouseInput.time = new WinDef.DWORD(0);
+        mouseInput.dwExtraInfo = new BaseTSD.ULONG_PTR(0L);
+    }
+
+    private static void fillKeyboardInput(WinUser.INPUT input, Key key,
+                                          boolean press) {
+        WindowsVirtualKey windowsVirtualKey =
+                WindowsVirtualKey.windowsVirtualKeyFromKey(key,
+                        WindowsKeyboard.activeKeyboardLayout);
+        input.type = new WinDef.DWORD(WinUser.INPUT.INPUT_KEYBOARD);
+        input.input.setType(WinUser.KEYBDINPUT.class);
+        input.input.ki.wVk = new WinDef.WORD(windowsVirtualKey.virtualKeyCode);
+        int scanCode = WindowsKeyboard.activeKeyboardLayout.scanCode(key);
+        if (scanCode != -1)
+            input.input.ki.wScan = new WinDef.WORD(scanCode & 0xFF);
+        input.input.ki.dwFlags = new WinDef.DWORD(press ? 0 : 2);
+        input.input.ki.dwExtraInfo = WindowsKeyboard.sendInputExtraInfo();
     }
 
     public static WindowsPlatform windowsPlatform; // TODO Get rid of this field.
