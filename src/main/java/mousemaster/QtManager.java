@@ -14,10 +14,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class QtManager {
 
     private static final Logger logger = LoggerFactory.getLogger(QtManager.class.getName());
+    private static final Queue<Runnable> pendingActions = new ConcurrentLinkedQueue<>();
+    private static final AtomicLong nextActionId = new AtomicLong();
 
     private static final List<String> windowsResourcesPaths = List.of(
             "qt/bin/Qt6Core.dll",
@@ -47,8 +52,12 @@ public class QtManager {
     );
 
     public static void initialize() throws IOException {
+        DiagnosticLogger.log("QtManager.initialize begin tempDirectory=" +
+                             MousemasterApplication.tempDirectory);
         File extractDirectory = createExtractDirectory(
                 MousemasterApplication.tempDirectory);
+        DiagnosticLogger.log("Qt extract directory=" +
+                             extractDirectory.getAbsolutePath());
         for (String resourcesPath : windowsResourcesPaths) {
             Path extractPath = Paths.get(extractDirectory.getAbsolutePath() + "/" + resourcesPath);
             Files.createDirectories(extractPath.getParent());
@@ -72,6 +81,7 @@ public class QtManager {
             // Just to trigger the static initializer which loads DLLs.
             QtUtilities.jambiDeploymentDir();
         } catch (UnsatisfiedLinkError e) {
+            DiagnosticLogger.log("QtUtilities.jambiDeploymentDir failed", e);
             for (String msvcpDllResourcePath : msvcpDllPaths) {
                 extractResourceFile(msvcpDllResourcePath,
                         Paths.get(msvcpDllResourcePath.replaceAll(".*/", "")));
@@ -85,6 +95,7 @@ public class QtManager {
         logger.trace("highDpiScaleFactorRoundingPolicy is " + QApplication.highDpiScaleFactorRoundingPolicy());
         // Default font engine on Windows is directwrite. Antialiasing seems better with gdi.
         QApplication.initialize(new String[] { "-platform", "windows:fontengine=gdi" });
+        DiagnosticLogger.log("QApplication.initialize complete");
 //        QApplication.initialize(new String[] { });
     }
 
@@ -107,8 +118,36 @@ public class QtManager {
         QApplication.shutdown();
     }
 
+    public static void runLater(Runnable action) {
+        long actionId = nextActionId.incrementAndGet();
+        DiagnosticLogger.log("QtManager.runLater queued action=" + actionId +
+                             " pendingBefore=" + pendingActions.size());
+        pendingActions.add(() -> {
+            DiagnosticLogger.log("QtManager action=" + actionId + " begin");
+            try {
+                action.run();
+                DiagnosticLogger.log("QtManager action=" + actionId + " complete");
+            } catch (Throwable e) {
+                DiagnosticLogger.log("QtManager action=" + actionId + " failed", e);
+                throw e;
+            }
+        });
+    }
+
     public static void processEvents() {
-        QApplication.processEvents();
+        for (Runnable action; (action = pendingActions.poll()) != null;) {
+            try {
+                action.run();
+            } catch (Throwable e) {
+                logger.error("Unable to run queued Qt action", e);
+            }
+        }
+        try {
+            QApplication.processEvents();
+        } catch (Throwable e) {
+            DiagnosticLogger.log("QApplication.processEvents failed", e);
+            throw e;
+        }
     }
 
     private static File createExtractDirectory(String tempDirectory) throws IOException {

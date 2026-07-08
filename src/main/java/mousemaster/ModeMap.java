@@ -23,6 +23,10 @@ public class ModeMap {
         return modeByName.get(modeName);
     }
 
+    public boolean contains(String modeName) {
+        return modeByName.containsKey(modeName);
+    }
+
     @Override
     public String toString() {
         return modeByName.toString();

@@ -59,6 +59,7 @@ public class Mousemaster {
             platform.windowsMessagePump();
             timeBeforeOp = timeAfterOp;
             QtManager.processEvents();
+            TargetPracticeApplication.updateFromMousemaster();
             platform.update(delta);
             timeAfterOp = System.nanoTime();
             long platformDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
@@ -168,7 +169,7 @@ public class Mousemaster {
         if (configuration.logLevel() != null)
             MousemasterApplication.setLogLevel(configuration.logLevel());
         if (configuration.logToFile())
-            MousemasterApplication.enableLogToFile();
+            MousemasterApplication.enableLogToFile(configuration.logFilePath());
         else
             MousemasterApplication.disableLogToFile();
         if (configuration.hideConsole())
@@ -178,6 +179,11 @@ public class Mousemaster {
         logger.info((reload ? "Reloaded" : "Loaded") + " configuration " +
                     (readFile ? "file " + configurationPath + " " : "") +
                     "with active keyboard layout " + activeKeyboardLayout);
+        DiagnosticLogger.log((reload ? "Reloaded" : "Loaded") +
+                             " configuration=" + configurationPath.toAbsolutePath() +
+                             " activeLayout=" + activeKeyboardLayout +
+                             " logToFile=" + configuration.logToFile() +
+                             " logFilePath=" + configuration.logFilePath());
         ScreenManager screenManager = new ScreenManager();
         mouseController = new MouseController(screenManager);
         MouseState mouseState = new MouseState(mouseController);

@@ -61,6 +61,8 @@ public sealed interface Command {
     record CycleNextPosition() implements Command {}
     record CyclePreviousPosition() implements Command {}
 
+    record LaunchTargetPractice() implements Command {}
+
     record MacroCommand(Macro macro, AliasResolution aliasResolution) implements Command {}
 
     record BreakComboPreparation() implements Command {}

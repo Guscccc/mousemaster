@@ -104,6 +104,11 @@ public class ModeController implements ComboListener {
     }
 
     public void switchMode(String newModeName) {
+        String oldModeName = currentMode == null ? "<none>" : currentMode.name();
+        if (newModeName.equals(Mode.TARGET_PRACTICE_MODE_NAME) ||
+            oldModeName.equals(Mode.TARGET_PRACTICE_MODE_NAME))
+            DiagnosticLogger.log("ModeController.switchMode " + oldModeName +
+                                 " -> " + newModeName);
         keyboardState.pollHadUnhandledKeyPressInCurrentMode();
         Mode newMode;
         Mode previousMode = modeHistoryStack.peek();
@@ -132,6 +137,10 @@ public class ModeController implements ComboListener {
         resetModeTimeoutTimer(mutatedMode);
         previousTimeoutEnabled = mutatedMode.timeout().enabled();
         previousHideCursorEnabled = mutatedMode.hideCursor().enabled();
+    }
+
+    public boolean hasMode(String modeName) {
+        return modeMap.contains(modeName);
     }
 
     private void resetCurrentModeCursorHidden(Mode mode) {

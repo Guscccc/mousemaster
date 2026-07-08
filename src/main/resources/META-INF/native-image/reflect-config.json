@@ -1069,6 +1069,14 @@
   "name":"mousemaster.qt.QtJambi_LibraryUtilities"
 },
 {
+  "name":"mousemaster.TargetPracticeApplication$PracticeWindow",
+  "allDeclaredFields":true,
+  "allDeclaredClasses":true,
+  "queryAllDeclaredMethods":true,
+  "queryAllDeclaredConstructors":true,
+  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }]
+},
+{
   "name":"mousemaster.qt.TransparentWindow",
   "allDeclaredFields":true,
   "allDeclaredClasses":true,

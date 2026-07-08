@@ -29,6 +29,7 @@ public class MousemasterApplication {
 
     private static final Logger logger;
     public static String tempDirectory;
+    private static String currentLogFilePath;
 
     static {
         System.setProperty("slf4j.internal.verbosity", "WARN");
@@ -39,11 +40,20 @@ public class MousemasterApplication {
     }
 
     public static void main(String[] args) throws InterruptedException, IOException {
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) ->
+                DiagnosticLogger.log("Uncaught exception on " + thread.getName(), throwable));
+        Runtime.getRuntime().addShutdownHook(new Thread(
+                () -> DiagnosticLogger.log("JVM shutdown hook reached"),
+                "mousemaster-diagnostics-shutdown"));
+        DiagnosticLogger.log("MousemasterApplication.main args=" + String.join(" ", args) +
+                             " cwd=" + Paths.get("").toAbsolutePath());
         String tempDirectory = Stream.of(args)
                                      .filter(arg -> arg.startsWith("--temp-directory="))
                                      .map(arg -> arg.split("=")[1])
                                      .findFirst().orElse(null);
         setTempDirectory(tempDirectory);
+        DiagnosticLogger.log("Temp directory=" + MousemasterApplication.tempDirectory +
+                             " diagnostics=" + DiagnosticLogger.path());
         Stream.of(args)
               .filter(arg -> arg.startsWith("--log-level="))
               .map(arg -> arg.split("=")[1])
@@ -55,8 +65,13 @@ public class MousemasterApplication {
                                      .findFirst()
                                      .map(Boolean::parseBoolean)
                                      .orElse(false);
+        String logFilePath = Stream.of(args)
+                                   .filter(arg -> arg.startsWith("--log-file="))
+                                   .map(arg -> arg.split("=")[1])
+                                   .findFirst()
+                                   .orElse("mousemaster.log");
         if (logToFile)
-            enableLogToFile();
+            enableLogToFile(logFilePath);
         boolean pauseOnError = Stream.of(args)
                                      .filter(arg -> arg.startsWith("--pause-on-error="))
                                      .map(arg -> arg.split("=")[1])
@@ -82,6 +97,7 @@ public class MousemasterApplication {
                                        .findFirst()
                                        .map(Paths::get)
                                        .orElse(Paths.get("mousemaster.properties"));
+        DiagnosticLogger.log("Configuration path=" + configurationPath.toAbsolutePath());
         boolean multipleInstancesAllowed =
                 Stream.of(args)
                       .filter(arg -> arg.startsWith("--multiple-instances-allowed="))
@@ -109,6 +125,8 @@ public class MousemasterApplication {
         }
         WindowsPlatform platform = platform(multipleInstancesAllowed, keyRegurgitationEnabled, pauseOnError);
         logger.info("mousemaster v" + version + " (" + commitId + ")");
+        DiagnosticLogger.log("mousemaster v" + version + " (" + commitId + ") platform=" +
+                             (platform == null ? "null" : platform.getClass().getSimpleName()));
         if (platform == null)
             return;
         try {
@@ -154,6 +172,8 @@ public class MousemasterApplication {
                                                boolean pauseOnError) {
         if (platform != null)
             platform.shutdown();
+        DiagnosticLogger.log("shutdownAfterException jnaCallback=" + jnaCallback +
+                             " pauseOnError=" + pauseOnError, e);
         logger.error(jnaCallback ? "Error in JNA callback" : "", e);
         if (pauseOnError) {
             logger.info(
@@ -164,10 +184,16 @@ public class MousemasterApplication {
     }
 
     public static void enableLogToFile() {
+        enableLogToFile("mousemaster.log");
+    }
+
+    public static void enableLogToFile(String logFilePath) {
         LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         Logger rootLogger = context.getLogger(Logger.ROOT_LOGGER_NAME);
-        if (rootLogger.getAppender("FILE") != null)
+        if (rootLogger.getAppender("FILE") != null &&
+            logFilePath.equals(currentLogFilePath))
             return;
+        disableLogToFile();
         PatternLayoutEncoder encoder = new PatternLayoutEncoder();
         encoder.setContext(context);
         encoder.setPattern("%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} [%thread] %-5level %logger{36} - %msg%n");
@@ -175,11 +201,13 @@ public class MousemasterApplication {
         FileAppender<ILoggingEvent> fileAppender = new FileAppender<>();
         fileAppender.setName("FILE");
         fileAppender.setContext(context);
-        fileAppender.setFile("mousemaster.log");
+        fileAppender.setFile(logFilePath);
         fileAppender.setEncoder(encoder);
         fileAppender.setAppend(true);
         fileAppender.start();
         rootLogger.addAppender(fileAppender);
+        currentLogFilePath = logFilePath;
+        DiagnosticLogger.log("Enabled log file " + Paths.get(logFilePath).toAbsolutePath());
     }
 
     public static void disableLogToFile() {
@@ -190,6 +218,7 @@ public class MousemasterApplication {
             rootLogger.detachAppender(fileAppender);
             fileAppender.stop();
         }
+        currentLogFilePath = null;
     }
 
     public static void setLogLevel(String level) {

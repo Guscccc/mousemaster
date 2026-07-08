@@ -1,8 +1,13 @@
 package mousemaster;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import static mousemaster.Command.*;
 
 public class CommandRunner {
+
+    private static final Logger logger = LoggerFactory.getLogger(CommandRunner.class);
 
     private ModeController modeController;
     private final MouseController mouseController;
@@ -91,6 +96,8 @@ public class CommandRunner {
             case CycleNextPosition cycleNextPosition -> hintManager.cycleNextPosition();
             case CyclePreviousPosition cyclePreviousPosition -> hintManager.cyclePreviousPosition();
 
+            case LaunchTargetPractice launchTargetPractice -> launchTargetPractice();
+
             case MacroCommand(Macro macro, AliasResolution aliasResolution) ->
                     macroPlayer.submit(macro.resolve(aliasResolution));
 
@@ -113,5 +120,31 @@ public class CommandRunner {
             case UnselectHintKey unselectHintKey -> hintManager.unselectHintKey();
             // @formatter:on
         }
+    }
+
+    private void launchTargetPractice() {
+        DiagnosticLogger.log("LaunchTargetPractice command received; queueing Qt action");
+        QtManager.runLater(() -> {
+            DiagnosticLogger.log("LaunchTargetPractice Qt action started");
+            boolean opened = TargetPracticeApplication.openFromMousemaster();
+            DiagnosticLogger.log("LaunchTargetPractice open result=" + opened);
+            if (!opened)
+                return;
+            if (modeController.hasMode(Mode.TARGET_PRACTICE_MODE_NAME)) {
+                try {
+                    DiagnosticLogger.log("Switching to " + Mode.TARGET_PRACTICE_MODE_NAME);
+                    modeController.switchMode(Mode.TARGET_PRACTICE_MODE_NAME);
+                    DiagnosticLogger.log("Switched to " + Mode.TARGET_PRACTICE_MODE_NAME);
+                } catch (RuntimeException e) {
+                    logger.error("Unable to switch to " +
+                                 Mode.TARGET_PRACTICE_MODE_NAME, e);
+                    DiagnosticLogger.log("Unable to switch to " +
+                                         Mode.TARGET_PRACTICE_MODE_NAME, e);
+                }
+            }
+            else
+                DiagnosticLogger.log(Mode.TARGET_PRACTICE_MODE_NAME +
+                                     " not configured; leaving current mode unchanged");
+        });
     }
 }

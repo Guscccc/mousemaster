@@ -69,7 +69,8 @@ mousemaster lets you control your mouse from the keyboard and remap your keys.
 
 The recommended configuration uses the following key bindings:
 
-- **Activate**: Press _leftalt + e_ or _leftalt + capslock_
+- **Activate**: Press _leftalt + e_
+- **Target practice**: Press _leftalt + capslock_ to open/close
 - **Deactivate**: Press _q_ or _p_
 - **Mouse movement**: Use _i_ (up), _j_ (left), _k_ (down), _l_ (right)
 - **Mouse buttons**: _;_ (left), _rightshift_ (middle), _'_ (right)
@@ -81,6 +82,38 @@ The recommended configuration uses the following key bindings:
 ![neo-mousekeys-ijkl layout](https://github.com/user-attachments/assets/5e0aa96d-96f2-4349-9b2f-26dcca4933c0)
 
 For a complete reference, see the [neo-mousekeys-ijkl documentation](configuration/neo-mousekeys-ijkl.md).
+
+### Target Practice Side Program
+
+The repository also includes a small standalone trainer for practicing
+Mousemaster's hint mode (`f`). It opens a transparent full-screen overlay, randomly
+places and sizes target boxes, and shows compact timing/accuracy feedback near the box.
+
+With the bundled configurations, _leftalt + capslock_ opens target practice (and closes it again if it is already open). The practice overlay does not capture practice-specific keyboard shortcuts; use Mousemaster's configured shortcuts normally while practicing. The binding is configurable with the `target-practice` command, for example:
+
+```properties
+key-alias.targetpractice.us-qwerty=capslock
+target-practice-mode=normal-mode
+idle-mode.target-practice=+enablemod +targetpractice | _{enablemod} +targetpractice
+normal-mode.target-practice=+enablemod +targetpractice | _{enablemod} +targetpractice
+```
+
+Build the standard jar, then run the trainer entry point:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+.\mvnw.cmd package
+java -cp target\mousemaster-88-jar-with-dependencies.jar mousemaster.TargetPracticeApplication
+```
+
+Useful options:
+
+```powershell
+java -cp target\mousemaster-88-jar-with-dependencies.jar mousemaster.TargetPracticeApplication --trials=30 --target-size=96 --csv=target-practice.csv
+```
+
+While it is running, use Mousemaster's normal shortcuts (for example `f` for hint mode) to reach each target. The overlay is a normal frameless transparent full-screen window with only the target box and compact stats visible. It captures mouse clicks while it is in front, but it is not topmost by default, so switching focus to another window lets that window receive the mouse. There are no practice-specific keyboard shortcuts to conflict with your configuration. `--target-size` is the maximum box size; each target is randomized up to that size.
 
 ## Features
 

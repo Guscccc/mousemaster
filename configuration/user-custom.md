@@ -4,14 +4,15 @@
 
 ## Overview
 
-- Press _alt + e_ or _alt + capslock_ to activate.
+- Press _alt + e_ to activate.
+- Press _alt + capslock_ to open/close target practice.
 - Press _w_, _a_, _s_, _d_ to move the mouse.
 - Press _q_ or _i_ to deactivate. Holding _alt_ turns _i_, _j_, _k_, _l_ into arrow keys instead.
 - The active keyboard layout is forced to _us-qwerty_ to prevent focus changes from reloading the configuration.
 
 ![User custom key map](user-custom-keymap.svg)
 
-## Normal Mode (hold _alt_ then press _e_, or hold _alt_ then press _capslock_)
+## Normal Mode (hold _alt_ then press _e_)
 
 - Press mouse buttons with _m_ (left button), _,_ (middle button), _._ (right button).
 - Hold _shift_ or _ctrl_ while pressing _m_ for shifted or ctrl left-clicks.

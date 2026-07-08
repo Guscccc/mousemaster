@@ -4,13 +4,14 @@
 
 ## Overview
 
-- Press _leftalt + e_ or _leftalt + capslock_ to activate.
+- Press _leftalt + e_ to activate.
+- Press _leftalt + capslock_ to open/close target practice.
 - Press _w_, _a_, _s_, _d_ to move the mouse.
 - Press _q_ or _p_ to deactivate.
 
 ![neo-mousekeys-wasd layout](https://github.com/user-attachments/assets/a37f4a7d-12ef-426d-9e95-128137514379)
 
-## Normal Mode (hold _leftalt_ then press _e_, or hold _leftalt_ then press _capslock_)
+## Normal Mode (hold _leftalt_ then press _e_)
 
 - Press mouse buttons with _k_ (left button), _;_ (middle button), _l_ (right button).
 - Toggle left mouse button with _n_.

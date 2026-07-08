@@ -22,6 +22,7 @@
 - [Grid commands](#grid-commands)
 - [App aliases](#app-aliases)
 - [Position history](#position-history)
+- [Target practice](#target-practice)
 - [Macros](#macros)
 - [Console window](#console-window)
 - [Logging](#logging)
@@ -1074,6 +1075,21 @@ This feature is especially useful for:
 - Frequently accessed UI elements in complex applications
 - Navigating between multiple work areas
 - Creating custom navigation patterns for repeated tasks
+
+## Target practice
+
+The `target-practice` command opens the built-in transparent target practice overlay for
+training Mousemaster hint-mode movement. It shows a randomly sized target box and compact performance feedback while leaving regular Mousemaster shortcuts in charge. The overlay is a normal frameless transparent full-screen window. It captures mouse clicks while it is in front, but is not topmost by default.
+
+```properties
+key-alias.targetpractice=capslock
+
+target-practice-mode=normal-mode
+idle-mode.target-practice=+leftalt +targetpractice | _{leftalt} +targetpractice
+normal-mode.target-practice=+leftalt +targetpractice | _{leftalt} +targetpractice
+```
+
+The bundled configurations bind this to _leftalt + capslock_. If the target practice overlay is already open, running the same command closes it. When the target practice overlay opens and `target-practice-mode=normal-mode` is configured, Mousemaster also switches into `target-practice-mode` so the normal `f` hint shortcut works while training. The practice overlay does not capture practice-specific keyboard shortcuts, so your regular Mousemaster bindings remain in charge.
 
 ## Macros
 

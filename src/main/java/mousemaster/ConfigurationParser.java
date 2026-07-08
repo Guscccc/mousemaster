@@ -274,6 +274,7 @@ public class ConfigurationParser {
                 new Property<>("clear", Map.of()),
                 new Property<>("cycle-next", Map.of()),
                 new Property<>("cycle-previous", Map.of()),
+                new Property<>("target-practice", Map.of()),
                 new Property<>("break-combo-preparation", Map.of()),
                 new Property<>("break-macro", Map.of()),
                 new Property<>("macro", Map.of()),
@@ -329,6 +330,7 @@ public class ConfigurationParser {
         String logLevel = null;
         boolean logRedactKeys = false;
         boolean logToFile = false;
+        String logFilePath = "mousemaster.log";
         boolean hideConsole = false;
         ComboMoveDuration defaultComboMoveDuration =
                 new ComboMoveDuration(Duration.ZERO, null);
@@ -360,6 +362,10 @@ public class ConfigurationParser {
             }
             else if (propertyKey.equals("logging.to-file")) {
                 logToFile = Boolean.parseBoolean(propertyValue);
+                continue;
+            }
+            else if (propertyKey.equals("logging.file-path")) {
+                logFilePath = propertyValue;
                 continue;
             }
             else if (propertyKey.equals("default-combo-move-duration-millis")) {
@@ -491,6 +497,9 @@ public class ConfigurationParser {
                 referencedModes.add(mode.hintMesh.builder.modeAfterSelection());
             if (mode.timeout.builder.modeName() != null)
                 referencedModes.add(mode.timeout.builder.modeName());
+            if (!mode.comboMap.targetPractice.builder.isEmpty() &&
+                modeByName.containsKey(Mode.TARGET_PRACTICE_MODE_NAME))
+                referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
         }
 
         Map<String, ModeNode> referenceNodeByName = new HashMap<>();
@@ -535,7 +544,7 @@ public class ConfigurationParser {
                                     .map(ModeBuilder::build)
                                     .collect(Collectors.toSet());
         return new Configuration(maxPositionHistorySize,
-                new ModeMap(modes), logLevel, logRedactKeys, logToFile, hideConsole,
+                new ModeMap(modes), logLevel, logRedactKeys, logToFile, logFilePath, hideConsole,
                 forcedActiveAndConfigurationKeyboardLayouts.forcedActiveKeyboardLayout);
     }
 
@@ -1392,6 +1401,9 @@ public class ConfigurationParser {
                         commandsByCombo -> setCommand(mode.comboMap.moveToLastSelectedHint.builder,  propertyValue, new MoveToLastSelectedHint(), propertyKey, finalDefaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
                         childPropertiesByParentProperty, nonRootPropertyKeys);
             }
+            case "target-practice" -> mode.comboMap.targetPractice.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.targetPractice.builder, propertyValue, new LaunchTargetPractice(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
             case "break-combo-preparation" -> mode.comboMap.breakComboPreparation.parseReferenceOr(propertyKey, propertyValue,
                     commandsByCombo -> setCommand(mode.comboMap.breakComboPreparation.builder,  propertyValue, new BreakComboPreparation(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
                     childPropertiesByParentProperty, nonRootPropertyKeys);
@@ -3311,6 +3323,7 @@ public class ConfigurationParser {
         Property<Map<Combo, List<Command>>> clearPositionHistory;
         Property<Map<Combo, List<Command>>> cycleNextPosition;
         Property<Map<Combo, List<Command>>> cyclePreviousPosition;
+        Property<Map<Combo, List<Command>>> targetPractice;
         Property<Map<Combo, List<Command>>> breakComboPreparation;
         Property<Map<Combo, List<Command>>> breakMacro;
         Property<Map<Combo, List<Command>>> macro;
@@ -3343,6 +3356,7 @@ public class ConfigurationParser {
             clearPositionHistory = new ComboMapProperty("clear", modeName, propertyByKey);
             cycleNextPosition = new ComboMapProperty("cycle-next", modeName, propertyByKey);
             cyclePreviousPosition = new ComboMapProperty("cycle-previous", modeName, propertyByKey);
+            targetPractice = new ComboMapProperty("target-practice", modeName, propertyByKey);
             breakComboPreparation = new ComboMapProperty("break-combo-preparation", modeName, propertyByKey);
             breakMacro = new ComboMapProperty("break-macro", modeName, propertyByKey);
             macro = new ComboMapProperty("macro", modeName, propertyByKey);
@@ -3432,6 +3446,7 @@ public class ConfigurationParser {
             add(commandsByCombo, clearPositionHistory.builder);
             add(commandsByCombo, cycleNextPosition.builder);
             add(commandsByCombo, cyclePreviousPosition.builder);
+            add(commandsByCombo, targetPractice.builder);
             add(commandsByCombo, breakComboPreparation.builder);
             add(commandsByCombo, breakMacro.builder);
             add(commandsByCombo, macro.builder);
