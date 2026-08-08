@@ -164,7 +164,7 @@ public class WindowsKeyboard {
     }
 
     public static void keyboardHookCallback(WinUser.KBDLLHOOKSTRUCT info,
-                                            WinDef.WPARAM wParam, String wParamString, KeyEvent keyEvent,
+                                            KeyEvent keyEvent,
                                             boolean injected, boolean altgrLeftctrl) {
         if (!injected) {
             if (keyEvent != null) {

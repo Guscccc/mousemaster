@@ -3847,13 +3847,13 @@ public class WindowsOverlay {
                                     Duration fadeAnimationDuration,
                                     boolean allowFade) {
         Objects.requireNonNull(indicator);
+        if (showingIndicator && currentIndicator != null &&
+            currentIndicator.equals(indicator))
+            return;
         if (WindowsMouse.tryFindMousePosition() == null) {
             logger.warn("Unable to find mouse position for indicator");
             return;
         }
-        if (showingIndicator && currentIndicator != null &&
-            currentIndicator.equals(indicator))
-            return;
         boolean wasShowing = showingIndicator;
         // If re-showing during a fade-out, cancel the fade-out.
         if (indicatorFadeAnimator != null && indicatorFadeAnimator.isFadingOut()) {

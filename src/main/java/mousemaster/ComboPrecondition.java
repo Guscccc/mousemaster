@@ -91,13 +91,23 @@ public record ComboPrecondition(ComboKeyPrecondition keyPrecondition,
          * - For each keySet, at least one candidateKey must be present.
          */
         public boolean satisfiedBy(Set<Key> candidateKeys) {
-            Set<Key> allKeys = allKeys();
+            return satisfiedBy(candidateKeys, allKeys());
+        }
+
+        boolean satisfiedBy(Set<Key> candidateKeys, Set<Key> allKeys) {
             // All candidate keys must belong to some keySet.
             if (!allKeys.containsAll(candidateKeys))
                 return false;
             // For each keySet, at least one candidate key must be present.
             for (Set<Key> keySet : keySets) {
-                if (candidateKeys.stream().noneMatch(keySet::contains))
+                boolean matched = false;
+                for (Key candidateKey : candidateKeys) {
+                    if (keySet.contains(candidateKey)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
                     return false;
             }
             return true;

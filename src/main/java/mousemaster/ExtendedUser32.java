@@ -62,6 +62,9 @@ public interface ExtendedUser32 extends User32 {
     LRESULT CallNextHookEx(HHOOK hhk, int nCode, WPARAM wParam, WinUser.KBDLLHOOKSTRUCT lParam);
     LRESULT CallNextHookEx(HHOOK hhk, int nCode, WPARAM wParam, WinUser.MSLLHOOKSTRUCT lParam);
 
+    int MsgWaitForMultipleObjectsEx(int count, Pointer handles, int milliseconds,
+                                    int wakeMask, int flags);
+
     class PAINTSTRUCT extends Structure {
         public WinDef.HDC hdc;
         public WinDef.BOOL fErase;

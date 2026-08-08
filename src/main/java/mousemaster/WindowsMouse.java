@@ -8,7 +8,11 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class WindowsMouse {
 
@@ -160,7 +164,7 @@ public class WindowsMouse {
      * 	at mousemaster.MouseController.pressLeft(MouseController.java:237)
      * 	at mousemaster.CommandRunner.run(CommandRunner.java:38)
      */
-    private static final Executor buttonExecutor = Executors.newSingleThreadExecutor();
+    private static final Executor buttonExecutor = createInputExecutor("mouse-button-input");
     private static Key syntheticShiftForLeftPress;
 
     public static void pressLeft() {
@@ -210,34 +214,98 @@ public class WindowsMouse {
      * On top of that, if it is executed from the same thread that listens for keyboard and mouse events,
      * the behavior of SendInput() for wheel inputs is erratic.
      */
-    private static final Executor wheelExecutor = Executors.newSingleThreadExecutor();
+    private static final Executor wheelExecutor = createInputExecutor("mouse-wheel-input");
+    private static final AtomicInteger pendingHorizontalWheelDelta = new AtomicInteger();
+    private static final AtomicInteger pendingVerticalWheelDelta = new AtomicInteger();
+    private static final AtomicBoolean wheelDrainScheduled = new AtomicBoolean();
+
+    private static Executor createInputExecutor(String threadName) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0,
+                TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, threadName);
+                    thread.setPriority(Thread.MAX_PRIORITY);
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        return executor;
+    }
+
+    static void preWarmInputWorkers() {
+        buttonExecutor.execute(() -> { });
+        wheelExecutor.execute(() -> { });
+    }
 
     public static void wheelHorizontallyBy(boolean forward, double delta) {
-        wheelExecutor.execute(() -> sendInput(0, 0, (int) delta * (forward ? 1 : -1),
-                ExtendedUser32.MOUSEEVENTF_HWHEEL));
+        int wheelDelta = (int) delta * (forward ? 1 : -1);
+        if (wheelDelta == 0)
+            return;
+        pendingHorizontalWheelDelta.addAndGet(wheelDelta);
+        scheduleWheelDrain();
     }
 
     public static void wheelVerticallyBy(boolean forward, double delta) {
-        wheelExecutor.execute(() -> sendInput(0, 0, (int) delta * (forward ? -1 : 1),
-                ExtendedUser32.MOUSEEVENTF_WHEEL));
+        int wheelDelta = (int) delta * (forward ? -1 : 1);
+        if (wheelDelta == 0)
+            return;
+        pendingVerticalWheelDelta.addAndGet(wheelDelta);
+        scheduleWheelDrain();
     }
 
+    private static void scheduleWheelDrain() {
+        if (wheelDrainScheduled.compareAndSet(false, true))
+            wheelExecutor.execute(WindowsMouse::drainWheelInput);
+    }
+
+    private static void drainWheelInput() {
+        while (true) {
+            int horizontalDelta = pendingHorizontalWheelDelta.getAndSet(0);
+            int verticalDelta = pendingVerticalWheelDelta.getAndSet(0);
+            if (horizontalDelta != 0)
+                sendInput(0, 0, horizontalDelta,
+                        ExtendedUser32.MOUSEEVENTF_HWHEEL);
+            if (verticalDelta != 0)
+                sendInput(0, 0, verticalDelta,
+                        ExtendedUser32.MOUSEEVENTF_WHEEL);
+            wheelDrainScheduled.set(false);
+            if ((pendingHorizontalWheelDelta.get() == 0 &&
+                 pendingVerticalWheelDelta.get() == 0) ||
+                !wheelDrainScheduled.compareAndSet(false, true))
+                return;
+        }
+    }
+
+    private static final ThreadLocal<MouseInputBuffer> mouseInputBuffer =
+            ThreadLocal.withInitial(MouseInputBuffer::new);
+
     private static void sendInput(long dx, long dy, int wheelDelta, int eventFlag) {
-        WinUser.INPUT input = new WinUser.INPUT();
-        input.type = new WinDef.DWORD(WinUser.INPUT.INPUT_MOUSE);
-        WinUser.MOUSEINPUT mouseInput = new WinUser.MOUSEINPUT();
-        input.input.mi = mouseInput;
-        input.input.setType(WinUser.MOUSEINPUT.class);
-        mouseInput.dx = new WinDef.LONG(dx);
-        mouseInput.dy = new WinDef.LONG(dy);
-        mouseInput.mouseData = new WinDef.DWORD(wheelDelta);
-        mouseInput.dwFlags = new WinDef.DWORD(eventFlag);
-        mouseInput.time = new WinDef.DWORD(0);
-        mouseInput.dwExtraInfo = new BaseTSD.ULONG_PTR(0L);
-        WinDef.DWORD nInputs = new WinDef.DWORD(1);
-        WinUser.INPUT[] pInputs = {input};
-        int size = input.size();
-        User32.INSTANCE.SendInput(nInputs, pInputs, size);
+        MouseInputBuffer buffer = mouseInputBuffer.get();
+        buffer.mouseInput.dx.setValue(dx);
+        buffer.mouseInput.dy.setValue(dy);
+        buffer.mouseInput.mouseData.setValue(wheelDelta);
+        buffer.mouseInput.dwFlags.setValue(eventFlag);
+        User32.INSTANCE.SendInput(buffer.inputCount, buffer.inputs,
+                buffer.inputSize);
+    }
+
+    private static class MouseInputBuffer {
+        private final WinUser.INPUT input = new WinUser.INPUT();
+        private final WinUser.MOUSEINPUT mouseInput = new WinUser.MOUSEINPUT();
+        private final WinDef.DWORD inputCount = new WinDef.DWORD(1);
+        private final WinUser.INPUT[] inputs = {input};
+        private final int inputSize;
+
+        private MouseInputBuffer() {
+            input.type = new WinDef.DWORD(WinUser.INPUT.INPUT_MOUSE);
+            mouseInput.dx = new WinDef.LONG(0);
+            mouseInput.dy = new WinDef.LONG(0);
+            mouseInput.mouseData = new WinDef.DWORD(0);
+            mouseInput.dwFlags = new WinDef.DWORD(0);
+            mouseInput.time = new WinDef.DWORD(0);
+            mouseInput.dwExtraInfo = new BaseTSD.ULONG_PTR(0L);
+            input.input.mi = mouseInput;
+            input.input.setType(WinUser.MOUSEINPUT.class);
+            inputSize = input.size();
+        }
     }
 
     private static Key pressedShiftKey() {
