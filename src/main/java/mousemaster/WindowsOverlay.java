@@ -73,6 +73,9 @@ public class WindowsOverlay {
      * the hook responsive. False when running inline from the hook callback.
      */
     private static boolean pumpDuringHintBuild;
+    /** True while preparing the first hint mesh before keyboard input is active. */
+    private static boolean preWarmingHintMesh;
+    private static long cacheHintMeshNotBeforeNanos;
 
     static void setMessagePump(Runnable pump) {
         messagePump = pump;
@@ -80,17 +83,17 @@ public class WindowsOverlay {
 
     public static void update(double delta) {
         if (setUncachedHintMeshWindowRunnable != null) {
-            pumpDuringHintBuild = true;
-            setUncachedHintMeshWindowRunnable.run();
-            pumpDuringHintBuild = false;
-            setUncachedHintMeshWindowRunnable = null;
+            runUncachedHintMeshWindowRunnable(true);
             // Don't run the cache grab in the same tick: Qt hasn't painted
             // the window yet (processEvents runs before update in the main
             // loop). Let the next tick's processEvents paint, then grab.
         }
-        else if (cacheQtHintWindowIntoPixmapRunnable != null) {
-            cacheQtHintWindowIntoPixmapRunnable.run();
+        else if (cacheQtHintWindowIntoPixmapRunnable != null &&
+                 System.nanoTime() >= cacheHintMeshNotBeforeNanos) {
+            Runnable cacheRunnable = cacheQtHintWindowIntoPixmapRunnable;
             cacheQtHintWindowIntoPixmapRunnable = null;
+            cacheHintMeshNotBeforeNanos = 0;
+            cacheRunnable.run();
         }
         updateZoomWindow();
         // Deferred screenshot hide: the magnifier was shown by updateZoomWindow
@@ -1386,6 +1389,7 @@ public class WindowsOverlay {
                                           PixmapAndPosition forcedPixmapAndPosition) {
         setUncachedHintMeshWindowRunnable = null;
         cacheQtHintWindowIntoPixmapRunnable = null;
+        cacheHintMeshNotBeforeNanos = 0;
         int transitionAnimationCurrentTime =
                 hintMeshWindow.animations.stream()
                                          .filter(animation -> animation.getState() ==
@@ -1433,6 +1437,8 @@ public class WindowsOverlay {
                 window.children().isEmpty() ? null :
                         (QWidget) window.children().getFirst();
         boolean oldContainerHidden = oldContainer == null || oldContainer.isHidden();
+        if (preWarmingHintMesh)
+            window.setWindowOpacity(0.0);
         window.clearWindow();
         // Compute background color for both the window and the container clear.
         Rectangle backgroundArea = hintMesh.backgroundArea();
@@ -1532,19 +1538,34 @@ public class WindowsOverlay {
                             // only needed for caching subsequent renders.
                             cacheQtHintWindowIntoPixmapRunnable = () ->
                                 cacheQtHintWindowIntoPixmap(window, container, hintMeshKey, hintMesh);
+                            cacheHintMeshNotBeforeNanos =
+                                    System.nanoTime() + 250_000_000L;
                         }
                     };
-            // Run immediately when hints are already visible (to avoid a
-            // blank frame), or when the build is expected to be fast.
-            // Defer the expensive initial build to update() where we can
-            // pump messages without being inside the keyboard hook callback.
-            if (!oldContainerHidden
-                    || !hintMesh.selectedKeySequence().isEmpty()
-                    || hintMesh.hints().size() < 100
-            ) {
-                setUncachedHintMeshWindowRunnable.run();
-                setUncachedHintMeshWindowRunnable = null;
+            // The first grid build must not run inside the low-level keyboard
+            // hook. It can take hundreds of milliseconds even for small grids.
+            // The startup prewarm normally makes the f-mode path use a cached
+            // pixmap; this remains a safe fallback when the cache is stale.
+            boolean firstUncachedHintGrid = oldContainerHidden && isHintGrid &&
+                                             hintMesh.selectedKeySequence().isEmpty();
+            if (preWarmingHintMesh || !firstUncachedHintGrid) {
+                runUncachedHintMeshWindowRunnable(false);
             }
+        }
+    }
+
+    private static void runUncachedHintMeshWindowRunnable(boolean pumpMessages) {
+        Runnable buildRunnable = setUncachedHintMeshWindowRunnable;
+        if (buildRunnable == null)
+            return;
+        setUncachedHintMeshWindowRunnable = null;
+        boolean previousPumpDuringHintBuild = pumpDuringHintBuild;
+        pumpDuringHintBuild = pumpMessages;
+        try {
+            buildRunnable.run();
+        }
+        finally {
+            pumpDuringHintBuild = previousPumpDuringHintBuild;
         }
     }
 
@@ -2157,6 +2178,49 @@ public class WindowsOverlay {
         logger.info("Pre-warmed hint mesh windows for " + screens.size() +
                 " screens in " + (long) ((System.nanoTime() - before) / 1e6) + "ms");
         updateZoomExcludedWindows();
+    }
+
+    /**
+     * Builds and caches a first-level grid before the keyboard hook starts
+     * handling user input. The cold Qt widget build and full-screen grab are
+     * too expensive to perform while processing the first hint key.
+     */
+    static void preWarmHintMesh(HintMesh hintMesh, Zoom zoom) {
+        if (hintMesh == null || !hintMesh.visible() || hintMesh.hints().isEmpty() ||
+            hintMesh.hints().getFirst().cellWidth() == -1 || showingHintMesh ||
+            preWarmingHintMesh)
+            return;
+        long before = System.nanoTime();
+        HintMesh previousHintMesh = currentHintMesh;
+        boolean previousShowingHintMesh = showingHintMesh;
+        boolean previousHintMeshEndAnimation = hintMeshEndAnimation;
+        FadeAnimator previousHintMeshFadeAnimator = hintMeshFadeAnimator;
+        preWarmingHintMesh = true;
+        currentHintMesh = hintMesh;
+        showingHintMesh = true;
+        hintMeshFadeAnimator = null;
+        try {
+            createOrUpdateHintMeshWindows(hintMesh, zoom);
+            runUncachedHintMeshWindowRunnable(false);
+            // The widget must be painted before grab() can produce a useful
+            // cached pixmap.
+            QtManager.processEvents();
+            Runnable cacheRunnable = cacheQtHintWindowIntoPixmapRunnable;
+            cacheQtHintWindowIntoPixmapRunnable = null;
+            cacheHintMeshNotBeforeNanos = 0;
+            if (cacheRunnable != null)
+                cacheRunnable.run();
+            logger.info("Pre-warmed first hint mesh with " + hintMesh.hints().size() +
+                        " hints in " + (long) ((System.nanoTime() - before) / 1e6) + "ms");
+        }
+        finally {
+            doHideHintMesh();
+            preWarmingHintMesh = false;
+            currentHintMesh = previousHintMesh;
+            showingHintMesh = previousShowingHintMesh;
+            hintMeshEndAnimation = previousHintMeshEndAnimation;
+            hintMeshFadeAnimator = previousHintMeshFadeAnimator;
+        }
     }
 
     /**
@@ -4464,6 +4528,7 @@ public class WindowsOverlay {
         // would paint a destroyed widget, causing a native _purecall crash.
         setUncachedHintMeshWindowRunnable = null;
         cacheQtHintWindowIntoPixmapRunnable = null;
+        cacheHintMeshNotBeforeNanos = 0;
         for (HintMeshWindow hintMeshWindow : hintMeshWindows.values()) {
             // Stop running animations and clear callbacks before hiding children.
             // Otherwise animation callbacks (HintContainerAnimationChanged) can fire

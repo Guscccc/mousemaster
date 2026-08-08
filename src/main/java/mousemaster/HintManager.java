@@ -83,6 +83,71 @@ public class HintManager implements ModeListener, MousePositionListener {
         return hintMesh;
     }
 
+    /**
+     * Prepares the first grid hint mode reached from normal mode while no
+     * keyboard input is being processed. Its Qt widget tree and pixmap cache
+     * are expensive to build, and doing that on the first {@code f} key can
+     * make the low-level keyboard hook miss the following key event.
+     */
+    void preWarmFirstLevelHintMesh(ModeMap modeMap) {
+        if (hintMesh != null)
+            return;
+        Mode normalMode = modeMap.get("normal-mode");
+        if (normalMode == null)
+            return;
+        Set<String> directlySwitchedModeNames = new LinkedHashSet<>();
+        for (List<Command> commands : normalMode.comboMap().commandsByCombo().values()) {
+            for (Command command : commands) {
+                if (command instanceof Command.SwitchMode switchMode &&
+                    modeMap.contains(switchMode.modeName()))
+                    directlySwitchedModeNames.add(switchMode.modeName());
+            }
+        }
+        HintMesh bestHintMesh = null;
+        Zoom bestZoom = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (String modeName : directlySwitchedModeNames) {
+            Mode candidateMode = modeMap.get(modeName);
+            HintMeshConfiguration configuration = candidateMode.hintMesh();
+            if (!configuration.enabled() || !configuration.visible() ||
+                !(configuration.type() instanceof HintMeshType.HintGrid))
+                continue;
+            ViewportFilter candidateScreenFilter = screenFilter(configuration);
+            Zoom candidateZoom = zoomForMode(candidateMode);
+            HintMesh candidateHintMesh = buildHintMesh(configuration,
+                    candidateMode.zoom(), candidateZoom, candidateScreenFilter, null);
+            // Prefer a mode explicitly named as a hint mode. The fallback to
+            // the largest grid keeps custom mode names working and avoids
+            // prewarming the one-cell screen-selection grid instead.
+            int score = candidateHintMesh.hints().size();
+            if (candidateMode.name().toLowerCase(Locale.ROOT).contains("hint"))
+                score += 1_000_000;
+            if (score > bestScore) {
+                bestScore = score;
+                bestHintMesh = candidateHintMesh;
+                bestZoom = candidateZoom;
+            }
+        }
+        if (bestHintMesh != null) {
+            logger.info("Pre-warming first-level hint mode with " +
+                        bestHintMesh.hints().size() + " hints");
+            WindowsOverlay.preWarmHintMesh(bestHintMesh, bestZoom);
+        }
+    }
+
+    private Zoom zoomForMode(Mode mode) {
+        Point zoomCenterPoint = mode.zoom().center().centerPoint(
+                screenManager.activeScreen().rectangle(), mouseX, mouseY,
+                lastSelectedHintPoint);
+        Screen zoomScreen = screenManager.screenContaining(zoomCenterPoint.x(),
+                zoomCenterPoint.y());
+        if (zoomScreen == null)
+            zoomScreen = screenManager.nearestScreenContaining(zoomCenterPoint.x(),
+                    zoomCenterPoint.y());
+        return new Zoom(mode.zoom().percent(), zoomCenterPoint,
+                zoomScreen.rectangle());
+    }
+
     public Point lastSelectedHintPoint() {
         logger.trace("Zoom " + lastSelectedHintPoint);
         return lastSelectedHintPoint;

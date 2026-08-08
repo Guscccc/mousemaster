@@ -130,7 +130,8 @@ public class WindowsPlatform implements Platform {
     public void reset(MouseController mouseController, KeyboardManager keyboardManager,
                       ModeMap newModeMap,
                       List<MousePositionListener> mousePositionListeners,
-                      KeyboardLayout activeKeyboardLayout) {
+                      KeyboardLayout activeKeyboardLayout,
+                      Runnable beforeKeyboardHookInstallation) {
         ModeMap oldModeMap = this.modeMap;
         Set<HintMeshConfiguration> oldHintMeshConfigurations = new HashSet<>();
         if (oldModeMap != null) {
@@ -167,6 +168,11 @@ public class WindowsPlatform implements Platform {
                 mousePositionListener -> mousePositionListener.mouseMoved(mousePosition.x,
                         mousePosition.y));
         WindowsOverlay.setMessagePump(this::windowsMessagePump);
+        // On first startup this runs before the keyboard hook is installed,
+        // so the cold hint render cannot time out the hook. On configuration
+        // reload the existing hook is already installed, but the same cache
+        // refresh remains useful and occurs before normal input resumes.
+        beforeKeyboardHookInstallation.run();
         if (keyboardHookCallback == null)
             installHooks();
     }

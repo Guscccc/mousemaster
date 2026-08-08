@@ -239,7 +239,8 @@ public class Mousemaster {
         platform.reset(mouseController, keyboardManager,
                 configuration.modeMap(),
                 List.of(mouseController, gridManager, hintManager, screenManager,
-                        zoomManager), activeKeyboardLayout);
+                        zoomManager), activeKeyboardLayout,
+                () -> hintManager.preWarmFirstLevelHintMesh(configuration.modeMap()));
     }
 
 }
