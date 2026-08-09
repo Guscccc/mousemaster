@@ -1,5 +1,6 @@
 package mousemaster;
 
+import io.qt.core.QEvent;
 import io.qt.QtUtilities;
 import io.qt.widgets.QApplication;
 import org.slf4j.Logger;
@@ -16,13 +17,11 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicLong;
 
 public class QtManager {
 
     private static final Logger logger = LoggerFactory.getLogger(QtManager.class.getName());
     private static final Queue<Runnable> pendingActions = new ConcurrentLinkedQueue<>();
-    private static final AtomicLong nextActionId = new AtomicLong();
 
     private static final List<String> windowsResourcesPaths = List.of(
             "qt/bin/Qt6Core.dll",
@@ -51,25 +50,24 @@ public class QtManager {
             "qt-msvcp/msvcp140_2.dll"
     );
 
+
     public static void initialize() throws IOException {
-        DiagnosticLogger.log("QtManager.initialize begin tempDirectory=" +
-                             MousemasterApplication.tempDirectory);
-        File extractDirectory = createExtractDirectory(
-                MousemasterApplication.tempDirectory);
-        DiagnosticLogger.log("Qt extract directory=" +
-                             extractDirectory.getAbsolutePath());
-        for (String resourcesPath : windowsResourcesPaths) {
-            Path extractPath = Paths.get(extractDirectory.getAbsolutePath() + "/" + resourcesPath);
-            Files.createDirectories(extractPath.getParent());
-            extractResourceFile(resourcesPath, extractPath);
+        if (!Os.macos) {
+            File extractDirectory = createExtractDirectory(
+                    MousemasterApplication.tempDirectory);
+            for (String resourcesPath : windowsResourcesPaths) {
+                Path extractPath = Paths.get(extractDirectory.getAbsolutePath() + "/" + resourcesPath);
+                Files.createDirectories(extractPath.getParent());
+                extractResourceFile(resourcesPath, extractPath);
+            }
+            for (String qtJambiPath : qtJambiPaths) {
+                Path extractPath = Paths.get(extractDirectory.getAbsolutePath() + "/qt/" + qtJambiPath);
+                extractResourceFile(qtJambiPath, extractPath);
+            }
+            logger.trace("Extracted Qt files to " + extractDirectory.getAbsolutePath());
+            System.setProperty("io.qt.library-path-override",
+                    extractDirectory.getAbsolutePath() + "/qt/bin");
         }
-        for (String qtJambiPath : qtJambiPaths) {
-            Path extractPath = Paths.get(extractDirectory.getAbsolutePath() + "/qt/" + qtJambiPath);
-            extractResourceFile(qtJambiPath, extractPath);
-        }
-        logger.trace("Extracted Qt files to " + extractDirectory.getAbsolutePath());
-        System.setProperty("io.qt.library-path-override",
-                extractDirectory.getAbsolutePath() + "/qt/bin");
         // QtJambi expects DLLs in io.qt.library-path-override, and io.qt.library-path-override/../plugins/platforms
 
 //        System.setProperty("QT_ENABLE_HIGHDPI_SCALING", "0");
@@ -81,7 +79,8 @@ public class QtManager {
             // Just to trigger the static initializer which loads DLLs.
             QtUtilities.jambiDeploymentDir();
         } catch (UnsatisfiedLinkError e) {
-            DiagnosticLogger.log("QtUtilities.jambiDeploymentDir failed", e);
+            if (Os.macos)
+                throw e;
             for (String msvcpDllResourcePath : msvcpDllPaths) {
                 extractResourceFile(msvcpDllResourcePath,
                         Paths.get(msvcpDllResourcePath.replaceAll(".*/", "")));
@@ -92,11 +91,14 @@ public class QtManager {
             throw e2;
         }
         QtUtilities.putenv("QT_ENABLE_HIGHDPI_SCALING", "0"); // Only works on Windows?
-        logger.trace("highDpiScaleFactorRoundingPolicy is " + QApplication.highDpiScaleFactorRoundingPolicy());
+        // Qt's raster engine caches glyph masks only below this size and otherwise falls back to
+        // filling a path per glyph, ~50x slower. The default 64 is reached by a 16pt font at 300%
+        // scaling, well within what a hint mesh uses.
+        QtUtilities.putenv("QT_MAX_CACHED_GLYPH_SIZE", "256");
+        logger.trace("High DPI scale factor rounding policy is " + QApplication.highDpiScaleFactorRoundingPolicy());
         // Default font engine on Windows is directwrite. Antialiasing seems better with gdi.
-        QApplication.initialize(new String[] { "-platform", "windows:fontengine=gdi" });
-        DiagnosticLogger.log("QApplication.initialize complete");
-//        QApplication.initialize(new String[] { });
+        QApplication.initialize(Os.macos ? new String[] {} :
+                new String[] { "-platform", "windows:fontengine=gdi" });
     }
 
     private static void extractResourceFile(String resourcesPath, Path extractPath)
@@ -119,19 +121,7 @@ public class QtManager {
     }
 
     public static void runLater(Runnable action) {
-        long actionId = nextActionId.incrementAndGet();
-        DiagnosticLogger.log("QtManager.runLater queued action=" + actionId +
-                             " pendingBefore=" + pendingActions.size());
-        pendingActions.add(() -> {
-            DiagnosticLogger.log("QtManager action=" + actionId + " begin");
-            try {
-                action.run();
-                DiagnosticLogger.log("QtManager action=" + actionId + " complete");
-            } catch (Throwable e) {
-                DiagnosticLogger.log("QtManager action=" + actionId + " failed", e);
-                throw e;
-            }
-        });
+        pendingActions.add(action);
     }
 
     public static void processEvents() {
@@ -142,12 +132,10 @@ public class QtManager {
                 logger.error("Unable to run queued Qt action", e);
             }
         }
-        try {
-            QApplication.processEvents();
-        } catch (Throwable e) {
-            DiagnosticLogger.log("QApplication.processEvents failed", e);
-            throw e;
-        }
+        QApplication.processEvents();
+        // disposeLater posts a deletion that only an exec() loop returning to itself carries
+        // out, and this application never runs one: without this the widgets pile up.
+        QApplication.sendPostedEvents(null, QEvent.Type.DeferredDispose);
     }
 
     private static File createExtractDirectory(String tempDirectory) throws IOException {

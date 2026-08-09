@@ -55,15 +55,20 @@ public sealed interface Command {
 
     record MoveToLastSelectedHint() implements Command {}
 
-    record SavePosition() implements Command {}
-    record UnsavePosition() implements Command {}
-    record ClearPositionHistory() implements Command {}
-    record CycleNextPosition() implements Command {}
-    record CyclePreviousPosition() implements Command {}
+    record SavePosition(String positionHistoryName) implements Command {}
+    record UnsavePosition(String positionHistoryName) implements Command {}
+    record ClearPositionHistory(String positionHistoryName) implements Command {}
+    record CycleNextPosition(String positionHistoryName) implements Command {}
+    record CyclePreviousPosition(String positionHistoryName) implements Command {}
 
     record LaunchTargetPractice() implements Command {}
 
-    record MacroCommand(Macro macro, AliasResolution aliasResolution) implements Command {}
+    record MacroCommand(Macro macro, AliasResolution aliasResolution) implements Command {
+        @Override
+        public String toString() {
+            return "MacroCommand[" + macro.name() + "]";
+        }
+    }
 
     record BreakComboPreparation() implements Command {}
 
@@ -101,6 +106,6 @@ public sealed interface Command {
 
     record SetVariable(String variableName) implements Command {}
     record UnsetVariable(String variableName) implements Command {}
-    record ClearVariables() implements Command {}
+    record ResetVariables() implements Command {}
 
 }

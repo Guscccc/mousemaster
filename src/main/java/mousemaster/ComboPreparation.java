@@ -20,6 +20,22 @@ public record ComboPreparation(List<KeyEvent> events) {
         return new ComboPreparation(new ArrayList<>());
     }
 
+    public ComboPreparation without(Set<Key> keys) {
+        if (keys.isEmpty())
+            return this;
+        List<KeyEvent> remaining = null;
+        for (int eventIndex = 0; eventIndex < events.size(); eventIndex++) {
+            KeyEvent event = events.get(eventIndex);
+            if (keys.contains(event.key())) {
+                if (remaining == null)
+                    remaining = new ArrayList<>(events.subList(0, eventIndex));
+            }
+            else if (remaining != null)
+                remaining.add(event);
+        }
+        return remaining == null ? this : new ComboPreparation(remaining);
+    }
+
     /**
      * Matches the most recent events in this preparation against a combo sequence.
      * A combo sequence is an ordered list of MoveSets. Each MoveSet contains required
@@ -41,8 +57,7 @@ public record ComboPreparation(List<KeyEvent> events) {
             return new ComboSequenceMatch(List.of(), true, 0, -1, false, Set.of(), new AliasResolution(Map.of()));
         // A sequence that is only wait moves (e.g. "wait-2000") has no event-based moves.
         // It is "complete" with 0 matched events: ComboWatcher handles the wait duration.
-        boolean allWait = moveSets.stream().allMatch(ms -> ms instanceof WaitMoveSet);
-        if (allWait)
+        if (sequence.allWaitMoveSets())
             return new ComboSequenceMatch(List.of(), true, moveSets.size(), -1, false, Set.of(), new AliasResolution(Map.of()));
         if (events.isEmpty())
             return ComboSequenceMatch.noMatch();
@@ -52,7 +67,7 @@ public record ComboPreparation(List<KeyEvent> events) {
         for (int k = moveSets.size(); k >= 1; k--) {
             List<MoveSet> subMoveSets = moveSets.subList(0, k);
             // Skip if all subMoveSets are wait-only (no events to match).
-            if (subMoveSets.stream().allMatch(ms -> ms instanceof WaitMoveSet))
+            if (ComboSequence.allWaitMoveSets(subMoveSets))
                 continue;
             int minTotalEventCount = 0, maxTotalEventCount = 0;
             boolean hasAbsorbingWait = false;

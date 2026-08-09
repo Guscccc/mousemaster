@@ -1,6 +1,7 @@
 package mousemaster;
 
 import com.sun.jna.platform.win32.WinDef;
+import com.sun.jna.platform.win32.User32;
 import io.qt.core.QRect;
 import io.qt.core.Qt;
 import io.qt.gui.QBrush;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Random;
+
+import mousemaster.platform.windows.WindowsScreen;
 
 public final class TargetPracticeApplication {
 
@@ -142,7 +145,7 @@ public final class TargetPracticeApplication {
                 Use Mousemaster's hint mode (f) to move the cursor into each box.
 
                 Run after packaging:
-                  java -cp target\\mousemaster-88-jar-with-dependencies.jar mousemaster.TargetPracticeApplication
+                  java -cp target\\mousemaster-91-jar-with-dependencies.jar mousemaster.TargetPracticeApplication
 
                 Options:
                   --target-size=N       Maximum target side length in screen pixels. Default: 96
@@ -326,9 +329,10 @@ public final class TargetPracticeApplication {
     }
 
     private CursorPoint currentPointer() {
-        WinDef.POINT mousePosition = WindowsMouse.tryFindMousePosition();
-        return mousePosition == null ? null :
-                new CursorPoint(mousePosition.x, mousePosition.y);
+        WinDef.POINT mousePosition = new WinDef.POINT();
+        return User32.INSTANCE.GetCursorPos(mousePosition) ?
+                new CursorPoint(mousePosition.x, mousePosition.y) :
+                null;
     }
 
     private void completeCurrentTrial(long now, CursorPoint pointer) {

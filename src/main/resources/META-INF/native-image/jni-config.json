@@ -115,6 +115,13 @@
   "fields":[{"name":"currentLoopChanged"}, {"name":"directionChanged"}, {"name":"finished"}, {"name":"stateChanged"}]
 },
 {
+  "name":"io.qt.core.QByteArray",
+  "methods":[{"name":"<init>","parameterTypes":["io.qt.QtObject$QPrivateConstructor"] }]
+},
+{
+  "name":"io.qt.core.QByteArrayView"
+},
+{
   "name":"io.qt.core.QCoreApplication",
   "fields":[{"name":"__qt_isInitializing"}, {"name":"aboutToQuit"}, {"name":"applicationNameChanged"}, {"name":"applicationVersionChanged"}, {"name":"organizationDomainChanged"}, {"name":"organizationNameChanged"}],
   "methods":[{"name":"execPostRoutines","parameterTypes":[] }, {"name":"execPreRoutines","parameterTypes":[] }]
@@ -145,6 +152,10 @@
 },
 {
   "name":"io.qt.core.QMetaObject$Connection"
+},
+{
+  "name":"io.qt.core.QMetaType",
+  "methods":[{"name":"<init>","parameterTypes":["io.qt.QtObject$QPrivateConstructor"] }]
 },
 {
   "name":"io.qt.core.QMetaType$GenericByteEnumerator",
@@ -391,7 +402,8 @@
   "name":"io.qt.gui.QPolygon"
 },
 {
-  "name":"io.qt.gui.QRegion"
+  "name":"io.qt.gui.QRegion",
+  "methods":[{"name":"<init>","parameterTypes":["io.qt.QtObject$QPrivateConstructor"] }]
 },
 {
   "name":"io.qt.gui.QRegion$RegionType",
@@ -776,36 +788,16 @@
   "methods":[{"name":"clear","parameterTypes":[] }, {"name":"entrySet","parameterTypes":[] }, {"name":"get","parameterTypes":["java.lang.Object"] }, {"name":"keySet","parameterTypes":[] }, {"name":"put","parameterTypes":["java.lang.Object","java.lang.Object"] }, {"name":"putAll","parameterTypes":["java.util.Map"] }, {"name":"remove","parameterTypes":["java.lang.Object"] }, {"name":"remove","parameterTypes":["java.lang.Object","java.lang.Object"] }, {"name":"size","parameterTypes":[] }]
 },
 {
-  "name":"mousemaster.MousemasterApplication",
+  "name":"mousemaster.platform.windows.WindowsMain",
   "methods":[{"name":"main","parameterTypes":["java.lang.String[]"] }]
 },
 {
-  "name":"mousemaster.WindowsOverlay$ClearBackgroundQLabel",
-  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setClearColor","parameterTypes":["io.qt.gui.QColor"] }]
-},
-{
-  "name":"mousemaster.WindowsOverlay$HintPaintLayer",
-  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setShadowPixmap","parameterTypes":["io.qt.gui.QPixmap","int","int"] }]
-},
-{
-  "name":"mousemaster.WindowsOverlay$IndicatorLabelWidget",
-  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setIndicatorOutlinePadding","parameterTypes":["int"] }, {"name":"setLabel","parameterTypes":["java.lang.String","io.qt.gui.QFont","double","io.qt.gui.QColor","int","io.qt.gui.QColor","int"] }, {"name":"setLabelFontScale","parameterTypes":["double"] }]
-},
-{
-  "name":"mousemaster.WindowsOverlay$IndicatorShadowEffect",
-  "methods":[{"name":"draw","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"setColors","parameterTypes":["io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor"] }, {"name":"setFillColor","parameterTypes":["io.qt.gui.QColor"] }]
-},
-{
-  "name":"mousemaster.WindowsOverlay$IndicatorWidget",
-  "methods":[{"name":"clearOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","double"] }, {"name":"clearOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","double","double","mousemaster.FillDirection"] }, {"name":"drawContent","parameterTypes":["io.qt.gui.QPainter","io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor"] }, {"name":"drawContent","parameterTypes":["io.qt.gui.QPainter","io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor","boolean"] }, {"name":"drawOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","io.qt.gui.QColor","double","double"] }, {"name":"drawOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","io.qt.gui.QColor","double","double","mousemaster.FillDirection","double"] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setColor","parameterTypes":["io.qt.gui.QColor"] }, {"name":"setEdgeCount","parameterTypes":["int"] }, {"name":"setOutlineScale","parameterTypes":["double"] }, {"name":"setOutlines","parameterTypes":["double","io.qt.gui.QColor","double","double","io.qt.gui.QColor","double"] }, {"name":"setOutlines","parameterTypes":["double","io.qt.gui.QColor","double","double","mousemaster.FillDirection","double","io.qt.gui.QColor","double","double","mousemaster.FillDirection"] }]
-},
-{
-  "name":"mousemaster.WindowsOverlay$ScreenshotWidget",
+  "name":"mousemaster.qt.ScreenshotWidget",
   "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setScreenshot","parameterTypes":["io.qt.gui.QPixmap","mousemaster.Rectangle"] }, {"name":"setZoom","parameterTypes":["mousemaster.Zoom"] }]
 },
 {
-  "name":"mousemaster.WindowsOverlay$StackedShadowEffect",
-  "methods":[{"name":"draw","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"redrawSourceOverShadow","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"setStackCount","parameterTypes":["int"] }, {"name":"setStackedOpacity","parameterTypes":["double"] }, {"name":"setTransparencyOnly","parameterTypes":["boolean"] }]
+  "name":"mousemaster.qt.StackedShadowEffect",
+  "methods":[{"name":"draw","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"redrawSourceOverShadow","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"setStackCount","parameterTypes":["int"] }, {"name":"setTransparencyOnly","parameterTypes":["boolean"] }]
 },
 {
   "name":"mousemaster.TargetPracticeApplication$PracticeWindow",
@@ -814,5 +806,29 @@
 {
   "name":"mousemaster.qt.TransparentWindow",
   "methods":[{"name":"clearWindow","parameterTypes":[] }, {"name":"hideChildren","parameterTypes":[] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setBackground","parameterTypes":["io.qt.gui.QColor","io.qt.core.QRect"] }]
+},
+{
+  "name":"mousemaster.renderer.GridRenderer$GridWidget",
+  "methods":[{"name":"animateDrawRect","parameterTypes":["int","int","int","int","int","int","int","int","java.time.Duration"] }, {"name":"coverVirtualDesktop","parameterTypes":["mousemaster.Rectangle"] }, {"name":"drawGrid","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"hideGrid","parameterTypes":[] }, {"name":"lambda$animateDrawRect$65642449$1","parameterTypes":["java.lang.Object"] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"repaintGrid","parameterTypes":["io.qt.core.QRect"] }, {"name":"setDrawRect","parameterTypes":["int","int","int","int"] }, {"name":"showGrid","parameterTypes":["mousemaster.Grid","int","io.qt.gui.QColor","io.qt.gui.QColor","boolean","java.time.Duration"] }, {"name":"stopAnimation","parameterTypes":[] }]
+},
+{
+  "name":"mousemaster.renderer.HintMeshRenderer$ClearBackgroundQLabel",
+  "methods":[{"name":"clearCrop","parameterTypes":[] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setClearColor","parameterTypes":["io.qt.gui.QColor"] }, {"name":"setCrop","parameterTypes":["io.qt.core.QRect"] }]
+},
+{
+  "name":"mousemaster.renderer.HintMeshRenderer$HintPaintLayer",
+  "methods":[{"name":"clearCrop","parameterTypes":[] }, {"name":"clipAll","parameterTypes":["io.qt.core.QRect"] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setBoxPaint","parameterTypes":["mousemaster.renderer.HintMeshRenderer$BoxPaint"] }, {"name":"setCrop","parameterTypes":["io.qt.core.QRect"] }, {"name":"setOutgoing","parameterTypes":["java.util.List"] }, {"name":"setOutgoingCrop","parameterTypes":["io.qt.core.QRect"] }, {"name":"setShadowPixmap","parameterTypes":["io.qt.gui.QPixmap","int","int"] }]
+},
+{
+  "name":"mousemaster.renderer.IndicatorRenderer$IndicatorLabelWidget",
+  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setIndicatorOutlinePadding","parameterTypes":["int"] }, {"name":"setLabel","parameterTypes":["java.lang.String","io.qt.gui.QFont","double","io.qt.gui.QColor","int","io.qt.gui.QColor","int"] }, {"name":"setLabelFontScale","parameterTypes":["double"] }]
+},
+{
+  "name":"mousemaster.renderer.IndicatorRenderer$IndicatorShadowEffect",
+  "methods":[{"name":"draw","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"setColors","parameterTypes":["io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor"] }]
+},
+{
+  "name":"mousemaster.renderer.IndicatorRenderer$IndicatorWidget",
+  "methods":[{"name":"clearOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","double","double","mousemaster.FillDirection"] }, {"name":"drawContent","parameterTypes":["io.qt.gui.QPainter","io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor","boolean"] }, {"name":"drawOutline","parameterTypes":["io.qt.gui.QPainter","double","double","double","double","io.qt.gui.QColor","double","double","mousemaster.FillDirection","double"] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setColor","parameterTypes":["io.qt.gui.QColor"] }, {"name":"setEdgeCount","parameterTypes":["int"] }, {"name":"setOutlineScale","parameterTypes":["double"] }, {"name":"setOutlines","parameterTypes":["double","io.qt.gui.QColor","double","double","mousemaster.FillDirection","double","io.qt.gui.QColor","double","double","mousemaster.FillDirection"] }]
 }
 ]

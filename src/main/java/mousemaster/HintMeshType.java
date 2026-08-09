@@ -17,11 +17,12 @@ public sealed interface HintMeshType {
 
     }
 
-    record HintPositionHistory() implements HintMeshType {
+    record HintPositionHistory(String positionHistoryName) implements HintMeshType {
 
     }
 
-    record UiHintMesh() implements HintMeshType {
+    /** The area selects the windows the UI elements are looked for in. */
+    record UiHintMesh(UiHintArea area) implements HintMeshType {
 
     }
 
@@ -36,6 +37,8 @@ public sealed interface HintMeshType {
         private HintMeshTypeType type;
         private HintGridArea.HintGridAreaBuilder
                 gridArea = new HintGridArea.HintGridAreaBuilder();
+        private UiHintArea uiArea;
+        private String positionHistoryName;
         private final ViewportFilterMapBuilder<HintGridLayoutBuilder, HintGridLayout>
                 gridLayoutByFilter;
 
@@ -53,10 +56,12 @@ public sealed interface HintMeshType {
                 }
                 case HintPositionHistory hintPositionHistory -> {
                     this.type = HintMeshTypeType.POSITION_HISTORY;
+                    this.positionHistoryName = hintPositionHistory.positionHistoryName;
                     this.gridLayoutByFilter = new ViewportFilterMapBuilder<>();
                 }
                 case UiHintMesh uiHintMesh -> {
                     this.type = HintMeshTypeType.UI;
+                    this.uiArea = uiHintMesh.area;
                     this.gridLayoutByFilter = new ViewportFilterMapBuilder<>();
                 }
             }
@@ -68,6 +73,24 @@ public sealed interface HintMeshType {
 
         public HintGridArea.HintGridAreaBuilder gridArea() {
             return gridArea;
+        }
+
+        public UiHintArea uiArea() {
+            return uiArea;
+        }
+
+        public HintMeshTypeBuilder uiArea(UiHintArea uiArea) {
+            this.uiArea = uiArea;
+            return this;
+        }
+
+        public String positionHistoryName() {
+            return positionHistoryName;
+        }
+
+        public HintMeshTypeBuilder positionHistoryName(String positionHistoryName) {
+            this.positionHistoryName = positionHistoryName;
+            return this;
         }
 
         public HintGridLayoutBuilder gridLayout(ViewportFilter filter) {
@@ -87,8 +110,8 @@ public sealed interface HintMeshType {
         public HintMeshType build() {
             return switch (type) {
                 case GRID -> new HintGrid(gridArea.build(), gridLayoutByFilter.build(HintGridLayoutBuilder::build));
-                case POSITION_HISTORY -> new HintPositionHistory();
-                case UI -> new UiHintMesh();
+                case POSITION_HISTORY -> new HintPositionHistory(positionHistoryName);
+                case UI -> new UiHintMesh(uiArea);
             };
         }
     }

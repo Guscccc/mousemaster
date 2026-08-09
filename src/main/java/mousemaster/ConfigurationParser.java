@@ -1,12 +1,10 @@
 package mousemaster;
 
-import io.qt.gui.QFontDatabase;
 import mousemaster.ComboMove.KeyComboMove;
 import mousemaster.ComboMove.PressComboMove;
 import mousemaster.GridArea.GridAreaType;
 import mousemaster.GridConfiguration.GridConfigurationBuilder;
 import mousemaster.HideCursor.HideCursorBuilder;
-import mousemaster.HintGridArea.HintGridAreaType;
 import mousemaster.HintGridLayout.HintGridLayoutBuilder;
 import mousemaster.HintMeshConfiguration.HintMeshConfigurationBuilder;
 import mousemaster.HintMeshKeys.HintMeshKeysBuilder;
@@ -41,6 +39,7 @@ public class ConfigurationParser {
 
     private static final Logger logger = LoggerFactory.getLogger(ConfigurationParser.class);
 
+    private static final Pattern appAliasPattern = Pattern.compile("\"([^\"]*)\"|(\\S+)");
     private static final Pattern propertyLinePattern = Pattern.compile("(.+?)=(.+)");
     private static final Map<String, Property<?>> defaultPropertyByName = defaultPropertyByName();
 
@@ -69,7 +68,14 @@ public class ConfigurationParser {
             .columnCount(2)
             .lineVisible(false)
             .lineHexColor("#FF0000")
-            .lineThickness(1);
+            .lineThickness(1)
+            .lineOpacity(1)
+            .backgroundHexColor("#FF0000")
+            .backgroundOpacity(0.1)
+            .transitionAnimationEnabled(true)
+            .transitionAnimationDuration(Duration.ofMillis(100))
+            .fadeAnimationEnabled(true)
+            .fadeAnimationDuration(Duration.ofMillis(100));
         GridArea.GridAreaBuilder gridAreaBuilder = grid.area();
         gridAreaBuilder.type(GridAreaType.ACTIVE_SCREEN)
                        .widthPercent(1)
@@ -92,7 +98,7 @@ public class ConfigurationParser {
         HintMeshStyleBuilder hintMeshStyleBuilder =
                 hintMesh.style(AnyViewportFilter.ANY_VIEWPORT_FILTER);
         hintMeshStyleBuilder.fontStyle().defaultFontStyle()
-                            .name("Consolas")
+                            .name(FontStyle.defaultName)
                             .weight(FontWeight.NORMAL)
                             .size(18d)
                             .hexColor("#FFFFFF")
@@ -135,24 +141,41 @@ public class ConfigurationParser {
                 .boxHeightPercent(1d)
                 .cellHorizontalPadding(0d)
                 .cellVerticalPadding(0d)
-                .subgridRowCount(1)
-                .subgridColumnCount(1)
-                .subgridBorderThickness(1d)
-                .subgridBorderLength(10_000d)
-                .subgridBorderHexColor("#FFFFFF")
-                .subgridBorderOpacity(1d)
                 .transitionAnimationEnabled(true)
                 .transitionAnimationDuration(Duration.ofMillis(100))
                 .fadeAnimationEnabled(true)
                 .fadeAnimationDuration(Duration.ofMillis(100))
                 .backgroundHexColor("#000000")
-                .backgroundOpacity(0d);
+                .backgroundOpacity(0d)
+                .labelOverride(List.of());
+        // Decoration defaults: index 0 = whole-area decoration, 1 = subdecoration,
+        // 2 = subsubdecoration. Disabled by default (a 1x1 grid draws nothing).
+        for (int decorationIndex = 0; decorationIndex < 3; decorationIndex++) {
+            Decoration.DecorationBuilder decoration =
+                    hintMeshStyleBuilder.decoration(decorationIndex);
+            decoration.maxRowCount(1).maxColumnCount(1)
+                      .labelKeys(List.of()).labelOverride(List.of())
+                      .boxHexColor("#000000").boxOpacity(0d)
+                      .boxBorderThickness(1d).boxBorderLength(10_000d)
+                      .boxBorderHexColor("#FFFFFF").boxBorderOpacity(1d)
+                      .boxBorderRadius(0d).closed(false);
+            decoration.fontStyle().defaultFontStyle()
+                      .name(FontStyle.defaultName).weight(FontWeight.NORMAL).size(10d)
+                      .hexColor("#FFFFFF").opacity(1d)
+                      .outlineThickness(0d).outlineHexColor("#000000")
+                      .outlineOpacity(0.5d);
+            decoration.fontStyle().spacingPercent(0.7d);
+            decoration.fontStyle().defaultFontStyle().shadow()
+                      .blurRadius(10d).hexColor("#FFFFFF").opacity(0d)
+                      .horizontalOffset(0d).verticalOffset(0d).stackCount(1);
+        }
         hintMesh.eatUnusedSelectionKeys(true);
         HintMeshType.HintMeshTypeBuilder hintMeshTypeBuilder = hintMesh.type();
         hintMeshTypeBuilder.type(HintMeshType.HintMeshTypeType.GRID)
                            .gridLayout(AnyViewportFilter.ANY_VIEWPORT_FILTER)
                            .maxRowCount(200)
                            .maxColumnCount(200)
+                           .cellSizingType(HintCellSizing.HintCellSizingType.FIXED)
                            .cellWidth(73d)
                            .cellHeight(36d)
                            .layoutRowCount(1_000_000)
@@ -160,16 +183,18 @@ public class ConfigurationParser {
                            .layoutRowOriented(true);
         HintGridArea.HintGridAreaBuilder hintGridAreaBuilder =
                 hintMesh.type().gridArea();
-        hintGridAreaBuilder.type(HintGridAreaType.ACTIVE_SCREEN)
-                           .activeScreenHintGridAreaCenter(
-                                   ActiveScreenHintGridAreaCenter.SCREEN_CENTER);
+        hintGridAreaBuilder.source(HintGridAreaSizeSource.ACTIVE_SCREEN)
+                           .widthPercent(1.0)
+                           .heightPercent(1.0);
+        hintMeshTypeBuilder.uiArea(UiHintArea.ACTIVE_SCREEN);
         ModeTimeoutBuilder timeout =
                 new ModeTimeoutBuilder().enabled(false).onlyIfIdle(true);
         IndicatorConfigurationBuilder indicator =
                 new IndicatorConfigurationBuilder();
         indicator.enabled(false)
                  .fadeAnimationEnabled(true)
-                 .fadeAnimationDuration(Duration.ofMillis(100));
+                 .fadeAnimationDuration(Duration.ofMillis(100))
+                 .renderAsCursor(false);
         // Defaults are set on idle indicator; other states inherit during build.
         IndicatorBuilder idleIndicator = indicator.idleIndicator();
         idleIndicator.size(26)
@@ -239,6 +264,9 @@ public class ConfigurationParser {
                 new HideCursorBuilder().enabled(false).idleDuration(Duration.ZERO);
         ZoomConfigurationBuilder zoom = new ZoomConfigurationBuilder();
         zoom.percent(1.0)
+            .areaSizeSource(ZoomAreaSizeSource.PERCENT)
+            .areaWidthPercent(1.0)
+            .areaHeightPercent(1.0)
             .center(ZoomCenter.SCREEN_CENTER)
             .animationEnabled(false)
             .animationEasing(new Easing.Smootherstep())
@@ -281,7 +309,7 @@ public class ConfigurationParser {
                 new Property<>("mutate-mode", Map.of()),
                 new Property<>("set-variable", Map.of()),
                 new Property<>("unset-variable", Map.of()),
-                new Property<>("clear-variables", Map.of()),
+                new Property<>("reset-variables", Map.of()),
                 new Property<>("noop", Map.of())
         ).collect(Collectors.toMap(property -> property.propertyKey.propertyName, Function.identity()));
         // @formatter:on
@@ -318,23 +346,31 @@ public class ConfigurationParser {
                 forcedActiveAndConfigurationKeyboardLayouts.configurationKeyboardLayout == null ?
                         activeKeyboardLayout :
                         forcedActiveAndConfigurationKeyboardLayouts.configurationKeyboardLayout;
+        VirtualKeyNames virtualKeyNames = parseVirtualKeyNames(properties);
         KeyResolver keyResolver =
-                new KeyResolver(activeKeyboardLayout, configurationKeyboardLayout);
+                new KeyResolver(activeKeyboardLayout, configurationKeyboardLayout,
+                        virtualKeyNames.all());
         Aliases configurationAliases = parseAliases(properties);
         Map<String, KeyAlias> keyAliases = buildKeyAliasesForActiveKeyboardLayout(
                 configurationAliases.layoutKeyAliasByName, activeKeyboardLayout,
                 configurationKeyboardLayout);
         Map<String, AppAlias> appAliases = configurationAliases.appAliasByName;
         Set<String> allVariableNames = parseVariableNames(properties, keyAliases, keyResolver);
+        Set<String> positionHistoryNames = parsePositionHistoryNames(properties);
 
         String logLevel = null;
         boolean logRedactKeys = false;
         boolean logToFile = false;
-        String logFilePath = "mousemaster.log";
         boolean hideConsole = false;
         ComboMoveDuration defaultComboMoveDuration =
                 new ComboMoveDuration(Duration.ZERO, null);
-        int maxPositionHistorySize = 16;
+        Map<String, PositionHistoryConfiguration> positionHistoryConfigurationByName =
+                new HashMap<>();
+        for (String positionHistoryName : positionHistoryNames)
+            positionHistoryConfigurationByName.put(positionHistoryName,
+                    new PositionHistoryConfiguration(16,
+                            PositionHistoryIsolation.NONE));
+        Set<String> initiallySetVariables = new HashSet<>();
         Map<String, ModeBuilder> modeByName = new HashMap<>();
         Map<PropertyKey, Property<?>> propertyByKey = new HashMap<>();
         Set<PropertyKey> nonRootPropertyKeys = new HashSet<>();
@@ -364,21 +400,50 @@ public class ConfigurationParser {
                 logToFile = Boolean.parseBoolean(propertyValue);
                 continue;
             }
-            else if (propertyKey.equals("logging.file-path")) {
-                logFilePath = propertyValue;
-                continue;
-            }
             else if (propertyKey.equals("default-combo-move-duration-millis")) {
                 defaultComboMoveDuration = parseComboMoveDuration(propertyKey, propertyValue);
                 continue;
             }
             else if (propertyKey.equals("max-position-history-size")) {
-                maxPositionHistorySize =
-                        parseUnsignedInteger(propertyValue, 1, 100);
+                throw new IllegalArgumentException(
+                        "max-position-history-size has been deprecated and removed: use position-history.max-size instead");
+            }
+            else if (isPositionHistoryProperty(propertyKey)) {
+                int dotIndex = propertyKey.indexOf('.');
+                String positionHistoryName = propertyKey.substring(0, dotIndex);
+                PositionHistoryConfiguration positionHistory =
+                        positionHistoryConfigurationByName.get(positionHistoryName);
+                if (positionHistory == null)
+                    throw new IllegalArgumentException(
+                            "Invalid property key " + propertyKey +
+                            ": undefined position history " + positionHistoryName);
+                switch (propertyKey.substring(dotIndex + 1)) {
+                    case "max-size" -> positionHistoryConfigurationByName.put(
+                            positionHistoryName, new PositionHistoryConfiguration(
+                                    parseUnsignedInteger(propertyValue, 1, 100),
+                                    positionHistory.isolation()));
+                    case "isolation" -> positionHistoryConfigurationByName.put(
+                            positionHistoryName, new PositionHistoryConfiguration(
+                                    positionHistory.maxSize(),
+                                    parsePositionHistoryIsolation(propertyKey,
+                                            propertyValue)));
+                    default -> throw new IllegalArgumentException(
+                            "Invalid position history property key " + propertyKey);
+                }
                 continue;
             }
             else if (propertyKey.equals("hide-console")) {
                 hideConsole = Boolean.parseBoolean(propertyValue);
+                continue;
+            }
+            else if (propertyKey.startsWith("variable.")) {
+                if (!propertyValue.equals("true") && !propertyValue.equals("false"))
+                    throw new IllegalArgumentException(
+                            "Invalid property value in " + propertyKey + "=" +
+                            propertyValue + ": should be true or false");
+                if (propertyValue.equals("true"))
+                    initiallySetVariables.add(
+                            propertyKey.substring("variable.".length()));
                 continue;
             }
             // a-mode.hint.grid-cell-width
@@ -413,8 +478,8 @@ public class ConfigurationParser {
                         childPropertiesByParentProperty, nonRootPropertyKeys,
                         referencedModesByReferencerMode, modeName, keyMatcher, keyAliases, keyResolver,
                         modeReferences, defaultComboMoveDuration, appAliases,
-                        finalDefaultComboMoveDuration, QFontDatabase::hasFamily,
-                        allVariableNames);
+                        finalDefaultComboMoveDuration,
+                        allVariableNames, positionHistoryNames);
             } catch (IllegalArgumentException e) {
                 IllegalArgumentException e2 =
                         new IllegalArgumentException("[" + propertyKey + "] " + e.getMessage());
@@ -491,15 +556,17 @@ public class ConfigurationParser {
                                     .map(SwitchMode.class::cast)
                                     .map(SwitchMode::modeName)
                                     .forEach(referencedModes::add);
+            if (mode.comboMap.targetPractice != null &&
+                mode.comboMap.targetPractice.builder.values().stream()
+                    .flatMap(Collection::stream)
+                    .anyMatch(LaunchTargetPractice.class::isInstance))
+                referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
             if (mode.modeAfterUnhandledKeyPress.builder.get() != null)
                 referencedModes.add(mode.modeAfterUnhandledKeyPress.builder.get());
             if (mode.hintMesh.builder.modeAfterSelection() != null)
                 referencedModes.add(mode.hintMesh.builder.modeAfterSelection());
             if (mode.timeout.builder.modeName() != null)
                 referencedModes.add(mode.timeout.builder.modeName());
-            if (!mode.comboMap.targetPractice.builder.isEmpty() &&
-                modeByName.containsKey(Mode.TARGET_PRACTICE_MODE_NAME))
-                referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
         }
 
         Map<String, ModeNode> referenceNodeByName = new HashMap<>();
@@ -543,9 +610,18 @@ public class ConfigurationParser {
                                     .stream()
                                     .map(ModeBuilder::build)
                                     .collect(Collectors.toSet());
-        return new Configuration(maxPositionHistorySize,
-                new ModeMap(modes), logLevel, logRedactKeys, logToFile, logFilePath, hideConsole,
-                forcedActiveAndConfigurationKeyboardLayouts.forcedActiveKeyboardLayout);
+        return new Configuration(positionHistoryConfigurationByName,
+                new ModeMap(modes), logLevel, logRedactKeys, logToFile, hideConsole,
+                forcedActiveAndConfigurationKeyboardLayouts.forcedActiveKeyboardLayout,
+                Set.copyOf(initiallySetVariables),
+                virtualKeyNames.all()
+                               .stream()
+                               .map(keyResolver::resolve)
+                               .collect(Collectors.toSet()),
+                virtualKeyNames.initiallyPressed()
+                               .stream()
+                               .map(keyResolver::resolve)
+                               .collect(Collectors.toSet()));
     }
 
     private static List<Combo> deriveSelectCombosFromHintSelectionKeys(ModeBuilder mode,
@@ -573,6 +649,32 @@ public class ConfigurationParser {
                                                         KeyOrAlias.ofKey(key), false, true,
                                                         defaultComboMoveDuration, null)))))
                                 .toList();
+    }
+
+    /** A name prefixed with + is pressed from the start; - or no prefix is not pressed. */
+    private record VirtualKeyNames(Set<String> all, Set<String> initiallyPressed) {
+    }
+
+    private static VirtualKeyNames parseVirtualKeyNames(List<String> properties) {
+        Set<String> all = new HashSet<>(BuiltInVirtualKey.NAMES);
+        Set<String> initiallyPressed = new HashSet<>();
+        for (String property : properties) {
+            Matcher lineMatcher = propertyLinePattern.matcher(property);
+            if (!lineMatcher.matches())
+                continue;
+            if (!lineMatcher.group(1).strip().equals("virtual-keys"))
+                continue;
+            for (String token : lineMatcher.group(2).strip().split("\\s+")) {
+                if (token.isEmpty())
+                    continue;
+                boolean pressed = token.startsWith("+");
+                String name = pressed || token.startsWith("-") ? token.substring(1) : token;
+                all.add(name);
+                if (pressed)
+                    initiallyPressed.add(name);
+            }
+        }
+        return new VirtualKeyNames(all, initiallyPressed);
     }
 
     private static ForcedActiveAndConfigurationKeyboardLayouts parseForcedAndConfigurationLayouts(
@@ -723,8 +825,8 @@ public class ConfigurationParser {
                                   ComboMoveDuration defaultComboMoveDuration,
                                   Map<String, AppAlias> appAliases,
                                   ComboMoveDuration finalDefaultComboMoveDuration,
-                                  Predicate<String> fontAvailability,
-                                  Set<String> allVariableNames) {
+                                  Set<String> allVariableNames,
+                                  Set<String> positionHistoryNames) {
         if (group2 == null) {
             // Mode reference.
             parseModeReference(propertyKey, propertyValue, childModesByParentMode,
@@ -874,7 +976,8 @@ public class ConfigurationParser {
                     ModePropertyHandler handler = hintHandler(
                             new ModePropertyPath(List.of("hintMesh")),
                             mode.hintMesh.builder, viewportFilter, hintKey,
-                            fontAvailability, keyAliases, keyResolver);
+                            keyAliases, keyResolver,
+                            positionHistoryNames);
                     if (handler != null) {
                         if (!tryParseComboProperty(propertyValue, modeName,
                                 handler.propertyPath(), handler.valueParser(),
@@ -1047,12 +1150,46 @@ public class ConfigurationParser {
                             handler.modeBuilderSetter().accept(propertyValue);
                     }
                     else if (stateOrKey.equals("fade-animation-enabled")) {
-                        mode.indicator.builder.fadeAnimationEnabled(
-                                Boolean.parseBoolean(propertyValue));
+                        ModePropertyHandler handler = ModePropertyHandler.of(
+                                new ModePropertyPath(List.of("indicator", "fadeAnimationEnabled")),
+                                Boolean::parseBoolean,
+                                v -> mode.indicator.builder.fadeAnimationEnabled(v));
+                        if (!tryParseComboProperty(propertyValue, modeName,
+                                handler.propertyPath(), handler.valueParser(),
+                                handler.modeBuilderSetter(),
+                                mode.indicator.mutateModeCommands,
+                                mode.indicator.setPropertyPaths,
+                                defaultComboMoveDuration, keyAliases, appAliases,
+                                keyResolver, allVariableNames, null))
+                            handler.modeBuilderSetter().accept(propertyValue);
                     }
                     else if (stateOrKey.equals("fade-animation-duration-millis")) {
-                        mode.indicator.builder.fadeAnimationDuration(
-                                Duration.ofMillis(Integer.parseInt(propertyValue)));
+                        ModePropertyHandler handler = ModePropertyHandler.of(
+                                new ModePropertyPath(List.of("indicator", "fadeAnimationDuration")),
+                                ConfigurationParser::parseDuration,
+                                v -> mode.indicator.builder.fadeAnimationDuration(v));
+                        if (!tryParseComboProperty(propertyValue, modeName,
+                                handler.propertyPath(), handler.valueParser(),
+                                handler.modeBuilderSetter(),
+                                mode.indicator.mutateModeCommands,
+                                mode.indicator.setPropertyPaths,
+                                defaultComboMoveDuration, keyAliases, appAliases,
+                                keyResolver, allVariableNames, null))
+                            handler.modeBuilderSetter().accept(propertyValue);
+                    }
+                    else if (stateOrKey.equals("render-as-cursor")) {
+                        ModePropertyHandler handler = ModePropertyHandler.of(
+                                new ModePropertyPath(List.of("indicator", "renderAsCursor")),
+                                Boolean::parseBoolean,
+                                v -> mode.indicator.builder.renderAsCursor(v));
+                        if (!tryParseComboProperty(propertyValue, modeName,
+                                handler.propertyPath(), handler.valueParser(),
+                                handler.modeBuilderSetter(),
+                                mode.indicator.mutateModeCommands,
+                                mode.indicator.setPropertyPaths,
+                                defaultComboMoveDuration, keyAliases, appAliases,
+                                keyResolver, allVariableNames, null))
+                            handler.modeBuilderSetter().accept(propertyValue);
                     }
                     else {
                         String subKey = keyMatcher.group(group5);
@@ -1104,7 +1241,7 @@ public class ConfigurationParser {
                         ModePropertyPath indicatorPropertyPathPrefix =
                                 new ModePropertyPath(List.of("indicator", indicatorFieldName));
                         parseIndicatorProperty(targetIndicator, subKey,
-                                propertyValue, fontAvailability,
+                                propertyValue,
                                 indicatorPropertyPathPrefix,
                                 mode.indicator.mutateModeCommands,
                                 mode.indicator.setPropertyPaths,
@@ -1360,36 +1497,6 @@ public class ConfigurationParser {
                     }
                 }
             }
-            case "position-history" -> {
-                if (keyMatcher.group(group3) == null) {
-                    mode.comboMap.savePosition.parsePropertyReference(propertyKey, propertyValue,
-                            childPropertiesByParentProperty, nonRootPropertyKeys);
-                    mode.comboMap.unsavePosition.parsePropertyReference(propertyKey, propertyValue,
-                            childPropertiesByParentProperty, nonRootPropertyKeys);
-                    mode.comboMap.clearPositionHistory.parsePropertyReference(propertyKey, propertyValue,
-                            childPropertiesByParentProperty, nonRootPropertyKeys);
-                    mode.comboMap.cycleNextPosition.parsePropertyReference(propertyKey, propertyValue,
-                            childPropertiesByParentProperty, nonRootPropertyKeys);
-                    mode.comboMap.cyclePreviousPosition.parsePropertyReference(propertyKey, propertyValue,
-                            childPropertiesByParentProperty, nonRootPropertyKeys);
-                }
-                else if (keyMatcher.group(group4) == null)
-                    throw new IllegalArgumentException(
-                            "Invalid position-history property key");
-                else {
-                    switch (keyMatcher.group(group4)) {
-                        // @formatter:off
-                        case "save-position" -> setCommand(mode.comboMap.savePosition.builder,  propertyValue, new SavePosition(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
-                        case "unsave-position" -> setCommand(mode.comboMap.unsavePosition.builder,  propertyValue, new UnsavePosition(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
-                        case "clear" -> setCommand(mode.comboMap.clearPositionHistory.builder,  propertyValue, new ClearPositionHistory(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
-                        case "cycle-next" -> setCommand(mode.comboMap.cycleNextPosition.builder,  propertyValue, new CycleNextPosition(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
-                        case "cycle-previous" -> setCommand(mode.comboMap.cyclePreviousPosition.builder,  propertyValue, new CyclePreviousPosition(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
-                        // @formatter:on
-                        default -> throw new IllegalArgumentException(
-                                "Invalid position-history property key");
-                    }
-                }
-            }
             // @formatter:off
             case "move-to-grid-center" -> {
                 mode.comboMap.moveToGridCenter.parseReferenceOr(propertyKey, propertyValue,
@@ -1402,7 +1509,9 @@ public class ConfigurationParser {
                         childPropertiesByParentProperty, nonRootPropertyKeys);
             }
             case "target-practice" -> mode.comboMap.targetPractice.parseReferenceOr(propertyKey, propertyValue,
-                    commandsByCombo -> setCommand(mode.comboMap.targetPractice.builder, propertyValue, new LaunchTargetPractice(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
+                    commandsByCombo -> setCommand(mode.comboMap.targetPractice.builder, propertyValue,
+                            new LaunchTargetPractice(), propertyKey, defaultComboMoveDuration,
+                            keyAliases, appAliases, keyResolver, allVariableNames),
                     childPropertiesByParentProperty, nonRootPropertyKeys);
             case "break-combo-preparation" -> mode.comboMap.breakComboPreparation.parseReferenceOr(propertyKey, propertyValue,
                     commandsByCombo -> setCommand(mode.comboMap.breakComboPreparation.builder,  propertyValue, new BreakComboPreparation(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
@@ -1443,20 +1552,58 @@ public class ConfigurationParser {
                             "unset-variable requires a variable name: unset-variable.<name>");
                 else {
                     String variableName = keyMatcher.group(group4);
+                    if (BuiltInVirtualKey.NAMES.contains(variableName))
+                        throw new IllegalArgumentException(
+                                "Variable name '" + variableName +
+                                "' is a built-in virtual key and cannot be unset");
                     setCommand(mode.comboMap.unsetVariable.builder, propertyValue,
                             new Command.UnsetVariable(variableName), propertyKey,
                             defaultComboMoveDuration, keyAliases, appAliases, keyResolver,
                             allVariableNames);
                 }
             }
-            case "clear-variables" -> {
-                mode.comboMap.clearVariables.parseReferenceOr(propertyKey, propertyValue,
-                        commandsByCombo -> setCommand(mode.comboMap.clearVariables.builder, propertyValue, new Command.ClearVariables(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
+            case "reset-variables" -> {
+                mode.comboMap.resetVariables.parseReferenceOr(propertyKey, propertyValue,
+                        commandsByCombo -> setCommand(mode.comboMap.resetVariables.builder, propertyValue, new Command.ResetVariables(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
                         childPropertiesByParentProperty, nonRootPropertyKeys);
             }
             // @formatter:on
-            default -> throw new IllegalArgumentException(
-                    "Invalid mode property key");
+            default -> {
+                if (!isPositionHistoryName(group2))
+                    throw new IllegalArgumentException("Invalid mode property key");
+                if (keyMatcher.group(group3) == null) {
+                    if (!group2.equals("position-history"))
+                        throw new IllegalArgumentException(
+                                "A position history reference copies the commands of every position history: use position-history instead of " +
+                                group2);
+                    mode.comboMap.savePosition.parsePropertyReference(propertyKey, propertyValue,
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+                    mode.comboMap.unsavePosition.parsePropertyReference(propertyKey, propertyValue,
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+                    mode.comboMap.clearPositionHistory.parsePropertyReference(propertyKey, propertyValue,
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+                    mode.comboMap.cycleNextPosition.parsePropertyReference(propertyKey, propertyValue,
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+                    mode.comboMap.cyclePreviousPosition.parsePropertyReference(propertyKey, propertyValue,
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+                }
+                else if (keyMatcher.group(group5) != null)
+                    throw new IllegalArgumentException(
+                            "Invalid position-history property key");
+                else {
+                    switch (keyMatcher.group(group4)) {
+                        // @formatter:off
+                        case "save-position" -> setCommand(mode.comboMap.savePosition.builder,  propertyValue, new SavePosition(group2), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
+                        case "unsave-position" -> setCommand(mode.comboMap.unsavePosition.builder,  propertyValue, new UnsavePosition(group2), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
+                        case "clear" -> setCommand(mode.comboMap.clearPositionHistory.builder,  propertyValue, new ClearPositionHistory(group2), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
+                        case "cycle-next" -> setCommand(mode.comboMap.cycleNextPosition.builder,  propertyValue, new CycleNextPosition(group2), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
+                        case "cycle-previous" -> setCommand(mode.comboMap.cyclePreviousPosition.builder,  propertyValue, new CyclePreviousPosition(group2), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames);
+                        // @formatter:on
+                        default -> throw new IllegalArgumentException(
+                                "Invalid position-history property key");
+                    }
+                }
+            }
         }
     }
 
@@ -1517,13 +1664,6 @@ public class ConfigurationParser {
         nonRootModes.add(propertyKeyMode);
     }
 
-    private static String parseFontName(String fontName, Predicate<String> fontAvailability) {
-        if (!fontAvailability.test(fontName)) {
-            logger.info("Font " + fontName + " not found, falling back to Consolas");
-            return "Consolas";
-        }
-        return fontName;
-    }
 
     private record ResolvedAliasWithRefs(KeyAlias alias, List<String> referencedAliasNames) {
     }
@@ -1642,9 +1782,9 @@ public class ConfigurationParser {
      * First pass: scan all property lines for set-variable.X= patterns
      * and collect variable names. Also checks for collisions with key names and aliases.
      */
-    private static Set<String> parseVariableNames(List<String> properties,
-                                                  Map<String, KeyAlias> keyAliases,
-                                                  KeyResolver keyResolver) {
+    static Set<String> parseVariableNames(List<String> properties,
+                                          Map<String, KeyAlias> keyAliases,
+                                          KeyResolver keyResolver) {
         Set<String> variableNames = new HashSet<>();
         for (String line : properties) {
             Matcher lineMatcher = propertyLinePattern.matcher(line);
@@ -1654,20 +1794,66 @@ public class ConfigurationParser {
             // Match: <mode-name>.set-variable.<variable-name>=...
             Pattern setVarPattern = Pattern.compile("[^.]+-mode\\.set-variable\\.([^.]+)");
             Matcher setVarMatcher = setVarPattern.matcher(propertyKey);
-            if (setVarMatcher.matches()) {
-                String variableName = setVarMatcher.group(1);
-                if (keyAliases.containsKey(variableName))
-                    throw new IllegalArgumentException(
-                            "Variable name '" + variableName +
-                            "' collides with a key alias name");
-                if (Key.tryOfName(variableName) != null)
-                    throw new IllegalArgumentException(
-                            "Variable name '" + variableName +
-                            "' collides with a key name");
-                variableNames.add(variableName);
-            }
+            if (setVarMatcher.matches())
+                variableNames.add(checkedVariableName(setVarMatcher.group(1), keyAliases));
+            // variable.<name>=true|false declares one too, so a variable no combo ever sets is still
+            // a variable a precondition can test.
+            else if (propertyKey.startsWith("variable."))
+                variableNames.add(checkedVariableName(
+                        propertyKey.substring("variable.".length()), keyAliases));
         }
         return variableNames;
+    }
+
+    /**
+     * First pass: a position history exists as soon as a mode defines a command for it.
+     */
+    static Set<String> parsePositionHistoryNames(List<String> properties) {
+        // Match: <mode-name>.<position-history-name>.<command-name>=...
+        Pattern commandPattern = Pattern.compile("[^.]+-mode\\.([^.]+)\\.[^.]+");
+        Set<String> positionHistoryNames = new HashSet<>();
+        for (String line : properties) {
+            Matcher lineMatcher = propertyLinePattern.matcher(line);
+            if (!lineMatcher.matches())
+                continue;
+            Matcher commandMatcher =
+                    commandPattern.matcher(lineMatcher.group(1).strip());
+            if (commandMatcher.matches() &&
+                isPositionHistoryName(commandMatcher.group(1)))
+                positionHistoryNames.add(commandMatcher.group(1));
+        }
+        return positionHistoryNames;
+    }
+
+    private static boolean isPositionHistoryName(String name) {
+        return name.equals("position-history") ||
+               name.endsWith("-position-history");
+    }
+
+    /**
+     * Matches a root position history property, e.g. browser-position-history.max-size.
+     */
+    private static boolean isPositionHistoryProperty(String propertyKey) {
+        int dotIndex = propertyKey.indexOf('.');
+        return dotIndex != -1 && propertyKey.indexOf('.', dotIndex + 1) == -1 &&
+               isPositionHistoryName(propertyKey.substring(0, dotIndex));
+    }
+
+    private static String checkedVariableName(String variableName,
+                                              Map<String, KeyAlias> keyAliases) {
+        if (BuiltInVirtualKey.NAMES.contains(variableName))
+            throw new IllegalArgumentException(
+                    "Variable name '" + variableName +
+                    "' is a built-in virtual key and cannot be set");
+        if (keyAliases.containsKey(variableName))
+            throw new IllegalArgumentException(
+                    "Variable name '" + variableName +
+                    "' collides with a key alias name");
+        if (Key.tryOfName(variableName) != null)
+            throw new IllegalArgumentException(
+                    "Variable name '" + variableName +
+                    "' collides with a key name");
+        return variableName;
     }
 
     private static Aliases parseAliases(List<String> properties) {
@@ -1698,9 +1884,14 @@ public class ConfigurationParser {
                                    Map<String, LayoutKeyAlias> layoutKeyAliasByName) {
         if (propertyKey.startsWith("app-alias.")) {
             String aliasName = propertyKey.substring("app-alias.".length());
-            Set<App> apps = Arrays.stream(propertyValue.split("\\s+"))
-                                  .map(App::new)
-                                  .collect(Collectors.toSet());
+            // Quoted so that an executable name containing a space, which macOS is full of,
+            // can be given.
+            Set<App> apps = appAliasPattern.matcher(propertyValue)
+                                           .results()
+                                           .map(result -> result.group(1) != null ?
+                                                   result.group(1) : result.group(2))
+                                           .map(App::new)
+                                           .collect(Collectors.toSet());
             appAliasByName.put(aliasName, new AppAlias(aliasName, apps));
         }
         else if (propertyKey.startsWith("key-alias.")) {
@@ -1727,11 +1918,9 @@ public class ConfigurationParser {
     }
 
     private static KeyboardLayout parseKeyboardLayout(String layoutName) {
-        KeyboardLayout layout =
-                KeyboardLayout.keyboardLayoutByShortName.get(layoutName);
+        KeyboardLayout layout = KeyboardLayout.keyboardLayoutByShortName.get(layoutName);
         if (layout == null) {
-            String layoutIdentifier = layoutName;
-            layout = KeyboardLayout.keyboardLayoutByIdentifier.get(layoutIdentifier);
+            layout = KeyboardLayout.keyboardLayout(layoutName, null);
             if (layout == null)
                 throw new IllegalArgumentException(
                         "Invalid keyboard layout: " + layoutName +
@@ -1759,6 +1948,11 @@ public class ConfigurationParser {
                     "Property " + propertyKey + " is defined twice");
     }
 
+    private static final ModePropertyPath HINT_GRID_AREA_SOURCE_PATH =
+            new ModePropertyPath(List.of("hintMesh", "type", "area", "size", "source"));
+    private static final ModePropertyPath HINT_UI_AREA_PATH =
+            new ModePropertyPath(List.of("hintMesh", "type", "area"));
+
     private static void checkMissingProperties(ModeBuilder mode) {
         if (mode.timeout.builder.enabled() != null && mode.timeout.builder.enabled() &&
             (mode.timeout.builder.duration() == null ||
@@ -1782,6 +1976,16 @@ public class ConfigurationParser {
         HintMeshType.HintMeshTypeBuilder hintMeshType =
                 mode.hintMesh.builder.type();
         if (hintMeshType.type() != null) {
+            boolean uiType = hintMeshType.type() == HintMeshType.HintMeshTypeType.UI;
+            if (uiType &&
+                mode.hintMesh.setPropertyPaths.contains(HINT_GRID_AREA_SOURCE_PATH))
+                throw new IllegalArgumentException(
+                        "Invalid definition of hint for " + mode.modeName +
+                        ": hint.grid-area does not apply to hint.type=ui, use hint.ui-area");
+            if (!uiType && mode.hintMesh.setPropertyPaths.contains(HINT_UI_AREA_PATH))
+                throw new IllegalArgumentException(
+                        "Invalid definition of hint for " + mode.modeName +
+                        ": hint.ui-area only applies to hint.type=ui");
             switch (hintMeshType.type()) {
                 case GRID -> {
                     HintGridLayoutBuilder defaultLayout =
@@ -1806,24 +2010,6 @@ public class ConfigurationParser {
                     // No op.
                 }
                 case UI -> {
-                    // No op.
-                }
-            }
-        }
-        HintGridArea.HintGridAreaBuilder hintGridArea = hintMeshType.gridArea();
-        if (hintGridArea.type() != null) {
-            switch (hintGridArea.type()) {
-                case ACTIVE_SCREEN -> {
-                    if (hintGridArea.activeScreenHintGridAreaCenter() == null)
-                        throw new IllegalArgumentException(
-                                "Definition of active-screen hint.grid-area for " +
-                                mode.modeName + " is incomplete: expected " +
-                                List.of("active-screen-grid-area-center"));
-                }
-                case ACTIVE_WINDOW -> {
-                    // No op.
-                }
-                case ALL_SCREENS -> {
                     // No op.
                 }
             }
@@ -2009,7 +2195,6 @@ public class ConfigurationParser {
 
     private static void parseIndicatorProperty(IndicatorBuilder indicator,
                                                 String key, String propertyValue,
-                                                Predicate<String> fontAvailability,
                                                 ModePropertyPath propertyPathPrefix,
                                                 Map<Combo, List<Command>> mutateModeCommandMap,
                                                 Set<ModePropertyPath> setPropertyPaths,
@@ -2020,7 +2205,7 @@ public class ConfigurationParser {
                                                 KeyResolver keyResolver,
                                                 Set<String> allVariableNames) {
         ModePropertyHandler handler =
-                indicatorHandler(propertyPathPrefix, indicator, key, fontAvailability);
+                indicatorHandler(propertyPathPrefix, indicator, key);
         if (handler == null)
             throw new IllegalArgumentException("Invalid indicator property key: " + key);
         if (!tryParseComboProperty(propertyValue, modeName, handler.propertyPath(),
@@ -2105,6 +2290,13 @@ public class ConfigurationParser {
             case "line-visible" -> ModePropertyHandler.of(prefix.append("lineVisible"), v -> Boolean.parseBoolean(v), v -> grid.lineVisible(v));
             case "line-color" -> ModePropertyHandler.of(prefix.append("lineHexColor"), v -> checkColorFormat(v), v -> grid.lineHexColor(v));
             case "line-thickness" -> ModePropertyHandler.of(prefix.append("lineThickness"), v -> parseDouble(v, false, 0, 1000), v -> grid.lineThickness(v));
+            case "line-opacity" -> ModePropertyHandler.of(prefix.append("lineOpacity"), v -> parseDouble(v, true, 0, 1), v -> grid.lineOpacity(v));
+            case "background-color" -> ModePropertyHandler.of(prefix.append("backgroundHexColor"), v -> checkColorFormat(v), v -> grid.backgroundHexColor(v));
+            case "background-opacity" -> ModePropertyHandler.of(prefix.append("backgroundOpacity"), v -> parseDouble(v, true, 0, 1), v -> grid.backgroundOpacity(v));
+            case "transition-animation-enabled" -> ModePropertyHandler.of(prefix.append("transitionAnimationEnabled"), v -> Boolean.parseBoolean(v), v -> grid.transitionAnimationEnabled(v));
+            case "transition-animation-duration-millis" -> ModePropertyHandler.of(prefix.append("transitionAnimationDuration"), v -> parseDuration(v), v -> grid.transitionAnimationDuration(v));
+            case "fade-animation-enabled" -> ModePropertyHandler.of(prefix.append("fadeAnimationEnabled"), v -> Boolean.parseBoolean(v), v -> grid.fadeAnimationEnabled(v));
+            case "fade-animation-duration-millis" -> ModePropertyHandler.of(prefix.append("fadeAnimationDuration"), v -> parseDuration(v), v -> grid.fadeAnimationDuration(v));
             // @formatter:on
             default -> null;
         };
@@ -2143,6 +2335,9 @@ public class ConfigurationParser {
         return switch (key) {
             // @formatter:off
             case "percent" -> ModePropertyHandler.of(prefix.append("percent"), v -> parseDouble(v, true, 1, 100), v -> zoom.percent(v));
+            case "area-size-source" -> ModePropertyHandler.of(prefix.append("areaSize", "source"), v -> parseZoomAreaSizeSource("zoom.area-size-source", v), v -> zoom.areaSizeSource(v));
+            case "area-width-percent" -> ModePropertyHandler.of(prefix.append("areaSize", "widthPercent"), v -> parseNonZeroPercent(v, 100), v -> zoom.areaWidthPercent(v));
+            case "area-height-percent" -> ModePropertyHandler.of(prefix.append("areaSize", "heightPercent"), v -> parseNonZeroPercent(v, 100), v -> zoom.areaHeightPercent(v));
             case "center" -> ModePropertyHandler.of(prefix.append("center"), v -> parseZoomCenter("zoom.center", v), v -> zoom.center(v));
             case "animation-enabled" -> ModePropertyHandler.of(prefix.append("animationEnabled"), v -> Boolean.parseBoolean(v), v -> zoom.animationEnabled(v));
             case "animation-easing" -> ModePropertyHandler.of(prefix.append("animationEasing"), v -> parseEasing(v), v -> zoom.animationEasing(v));
@@ -2154,7 +2349,7 @@ public class ConfigurationParser {
 
     private static ModePropertyHandler indicatorHandler(
             ModePropertyPath prefix, IndicatorBuilder indicator,
-            String key, Predicate<String> fontAvailability) {
+            String key) {
         return switch (key) {
             // @formatter:off
             case "size" -> ModePropertyHandler.of(prefix.append("size"), v -> parseUnsignedInteger(v, 1, 100), v -> indicator.size(v));
@@ -2181,7 +2376,7 @@ public class ConfigurationParser {
             case "shadow-vertical-offset" -> ModePropertyHandler.of(prefix.append("shadow").append("verticalOffset"), v -> parseDouble(v, true, -100, 100), v -> indicator.shadow().verticalOffset(v));
             case "label-enabled" -> ModePropertyHandler.of(prefix.append("labelEnabled"), v -> Boolean.parseBoolean(v), v -> indicator.labelEnabled(v));
             case "label-text" -> ModePropertyHandler.of(prefix.append("labelText"), v -> v, v -> indicator.labelText(v));
-            case "label-font-name" -> ModePropertyHandler.of(prefix.append("labelFontStyle").append("name"), v -> parseFontName(v, fontAvailability), v -> indicator.labelFontStyle().name(v));
+            case "label-font-name" -> ModePropertyHandler.of(prefix.append("labelFontStyle").append("name"), v -> v, v -> indicator.labelFontStyle().name(v));
             case "label-font-size" -> ModePropertyHandler.of(prefix.append("labelFontStyle").append("size"), v -> parseDouble(v, false, 0, 1000), v -> indicator.labelFontStyle().size(v));
             case "label-font-color" -> ModePropertyHandler.of(prefix.append("labelFontStyle").append("hexColor"), v -> checkColorFormat(v), v -> indicator.labelFontStyle().hexColor(v));
             case "label-font-weight" -> ModePropertyHandler.of(prefix.append("labelFontStyle").append("weight"), v -> FontWeight.of(v), v -> indicator.labelFontStyle().weight(v));
@@ -2202,12 +2397,84 @@ public class ConfigurationParser {
     }
 
 
+    private static ModePropertyHandler decorationHandler(
+            ModePropertyPath prefix,
+            HintMeshConfigurationBuilder hintMeshBuilder,
+            ViewportFilter viewportFilter,
+            String key,
+            Map<String, KeyAlias> keyAliases, KeyResolver keyResolver) {
+        final int index;
+        String suffix;
+        if (key.startsWith("subsubdecoration-")) {
+            index = 2;
+            suffix = key.substring("subsubdecoration-".length());
+        }
+        else if (key.startsWith("subdecoration-")) {
+            index = 1;
+            suffix = key.substring("subdecoration-".length());
+        }
+        else if (key.startsWith("decoration-")) {
+            index = 0;
+            suffix = key.substring("decoration-".length());
+        }
+        else if (key.startsWith("subgrid-")) {
+            // Deprecated (should use subdecoration instead).
+            index = 1;
+            suffix = key.substring("subgrid-".length());
+            if (suffix.startsWith("border-"))
+                suffix = "box-" + suffix;
+            else if (suffix.equals("selection-keys"))
+                suffix = "label-keys";
+        }
+        else
+            return null;
+        ModePropertyPath p = prefix.append("styleByFilter", "decoration" + index);
+        return switch (suffix) {
+            // @formatter:off
+            case "max-row-count" -> ModePropertyHandler.of(p.append("maxRowCount"), v -> parseUnsignedInteger(v, 1, 1_000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).maxRowCount(v));
+            case "max-column-count" -> ModePropertyHandler.of(p.append("maxColumnCount"), v -> parseUnsignedInteger(v, 1, 1_000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).maxColumnCount(v));
+            case "label-keys" -> ModePropertyHandler.of(p.append("labelKeys"), v -> parseHintKeys(v, keyAliases, keyResolver), v -> hintMeshBuilder.style(viewportFilter).decoration(index).labelKeys(v));
+            case "label-override" -> ModePropertyHandler.of(p.append("labelOverride"), v -> parseKeyList(v, keyAliases, keyResolver), v -> hintMeshBuilder.style(viewportFilter).decoration(index).labelOverride(v));
+            case "box-color" -> ModePropertyHandler.of(p.append("boxHexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxHexColor(v));
+            case "box-opacity" -> ModePropertyHandler.of(p.append("boxOpacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxOpacity(v));
+            case "box-border-thickness" -> ModePropertyHandler.of(p.append("boxBorderThickness"), v -> parseDouble(v, true, 0, 10_000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxBorderThickness(v));
+            case "box-border-length" -> ModePropertyHandler.of(p.append("boxBorderLength"), v -> parseDouble(v, true, 0, 10_000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxBorderLength(v));
+            case "box-border-color" -> ModePropertyHandler.of(p.append("boxBorderHexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxBorderHexColor(v));
+            case "box-border-opacity" -> ModePropertyHandler.of(p.append("boxBorderOpacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxBorderOpacity(v));
+            case "box-border-radius" -> ModePropertyHandler.of(p.append("boxBorderRadius"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).boxBorderRadius(v));
+            case "closed" -> ModePropertyHandler.of(p.append("closed"), v -> Boolean.parseBoolean(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).closed(v));
+            case "font-name" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().name(v));
+            case "font-weight" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().weight(v));
+            case "font-size" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().size(v));
+            case "font-color" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().hexColor(v));
+            case "font-opacity" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().opacity(v));
+            case "font-spacing-percent" -> ModePropertyHandler.of(p.append("fontStyle", "spacingPercent"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().spacingPercent(v));
+            case "font-vertical-alignment" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "verticalAlignment"), v -> FontVerticalAlignment.of(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().verticalAlignment(v));
+            case "font-outline-thickness" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().outlineThickness(v));
+            case "font-outline-color" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "outlineHexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().outlineHexColor(v));
+            case "font-outline-opacity" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "outlineOpacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().outlineOpacity(v));
+            case "font-shadow-blur-radius" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "blurRadius"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().blurRadius(v));
+            case "font-shadow-color" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().hexColor(v));
+            case "font-shadow-opacity" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().opacity(v));
+            case "font-shadow-stack-count" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "stackCount"), v -> parseUnsignedInteger(v, 1, 100), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().stackCount(v));
+            case "font-shadow-horizontal-offset" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "horizontalOffset"), v -> parseDouble(v, true, -100, 100), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().horizontalOffset(v));
+            case "font-shadow-vertical-offset" -> ModePropertyHandler.of(p.append("fontStyle", "defaultFontStyle", "shadow", "verticalOffset"), v -> parseDouble(v, true, -100, 100), v -> hintMeshBuilder.style(viewportFilter).decoration(index).fontStyle().defaultFontStyle().shadow().verticalOffset(v));
+            // @formatter:on
+            default -> null;
+        };
+    }
+
     private static ModePropertyHandler hintHandler(
             ModePropertyPath prefix,
             HintMeshConfigurationBuilder hintMeshBuilder,
             ViewportFilter viewportFilter,
-            String key, Predicate<String> fontAvailability,
-            Map<String, KeyAlias> keyAliases, KeyResolver keyResolver) {
+            String key,
+            Map<String, KeyAlias> keyAliases, KeyResolver keyResolver,
+            Set<String> positionHistoryNames) {
+        ModePropertyHandler decorationHandler = decorationHandler(prefix, hintMeshBuilder,
+                viewportFilter, key, keyAliases, keyResolver);
+        if (decorationHandler != null)
+            return decorationHandler;
         return switch (key) {
             // @formatter:off
             // Top-level properties
@@ -2218,7 +2485,8 @@ public class ConfigurationParser {
             // Type property (sealed variant): uses Function for GRID because it
             // needs the current area/gridLayout at mutation time, not parse time.
             case "type" -> new ModePropertyHandler(prefix.append("type"), v -> {
-                HintMeshType.HintMeshTypeType typeType = parseHintMeshTypeType("hint.type", v);
+                HintMeshType.HintMeshTypeType typeType =
+                        parseHintMeshTypeType("hint.type", v, positionHistoryNames);
                 return switch (typeType) {
                     case GRID -> (Object) (Function<Object, Object>) currentType -> {
                         if (currentType instanceof HintMeshType.HintGrid)
@@ -2227,32 +2495,35 @@ public class ConfigurationParser {
                                 "Cannot combo-trigger hint type to GRID: current type is " +
                                 currentType.getClass().getSimpleName());
                     };
-                    case POSITION_HISTORY -> new HintMeshType.HintPositionHistory();
-                    case UI -> new HintMeshType.UiHintMesh();
+                    case POSITION_HISTORY -> new HintMeshType.HintPositionHistory(v);
+                    case UI -> (Object) (Function<Object, Object>) currentType ->
+                            currentType instanceof HintMeshType.UiHintMesh uiHintMesh ?
+                                    uiHintMesh : new HintMeshType.UiHintMesh(
+                                    UiHintArea.ACTIVE_SCREEN);
                 };
-            }, v -> hintMeshBuilder.type().type(parseHintMeshTypeType("hint.type", v)));
-            // Grid area properties: uses Function for ACTIVE_SCREEN because it
-            // needs the current center at mutation time, not parse time.
-            case "grid-area" -> new ModePropertyHandler(prefix.append("type", "area"), v -> {
-                HintGridAreaType areaType = parseHintGridAreaType("hint.grid-area", v);
-                return switch (areaType) {
-                    case ACTIVE_SCREEN -> (Object) (Function<Object, Object>) currentArea -> {
-                        ActiveScreenHintGridAreaCenter center =
-                                currentArea instanceof HintGridArea.ActiveScreenHintGridArea activeScreen
-                                        ? activeScreen.center()
-                                        : ActiveScreenHintGridAreaCenter.MOUSE;
-                        return new HintGridArea.ActiveScreenHintGridArea(center);
-                    };
-                    case ACTIVE_WINDOW -> new HintGridArea.ActiveWindowHintGridArea();
-                    case ALL_SCREENS -> new HintGridArea.AllScreensHintGridArea();
-                };
-            }, v -> hintMeshBuilder.type().gridArea().type(parseHintGridAreaType("hint.grid-area", v)));
-            case "active-screen-grid-area-center" -> ModePropertyHandler.of(prefix.append("type", "area", "center"), v -> parseActiveScreenHintGridAreaCenter("hint.active-screen-grid-area-center", v), v -> hintMeshBuilder.type().gridArea().activeScreenHintGridAreaCenter(v));
+            }, v -> {
+                HintMeshType.HintMeshTypeBuilder type = hintMeshBuilder.type();
+                type.type(parseHintMeshTypeType("hint.type", v, positionHistoryNames));
+                if (type.type() == HintMeshType.HintMeshTypeType.POSITION_HISTORY)
+                    type.positionHistoryName(v);
+            });
+            // The area UI elements are looked for in. Only hint.type=ui reads it, and it is
+            // rejected on the other types, so its path lands on UiHintMesh.area.
+            case "ui-area" -> ModePropertyHandler.of(prefix.append("type", "area"), v -> parseUiHintArea("hint.ui-area", v), v -> hintMeshBuilder.type().uiArea(v));
+            // Grid area = size + center. Mutations set the record component directly
+            // (the mutator keeps the sibling component), so no Function is needed.
+            case "grid-area" -> ModePropertyHandler.of(prefix.append("type", "area", "size", "source"), v -> parseHintGridAreaSizeSource("hint.grid-area", v), v -> hintMeshBuilder.type().gridArea().source(v));
+            case "grid-area-width-percent" -> ModePropertyHandler.of(prefix.append("type", "area", "size", "widthPercent"), v -> parseNonZeroPercent(v, 100), v -> hintMeshBuilder.type().gridArea().widthPercent(v));
+            case "grid-area-height-percent" -> ModePropertyHandler.of(prefix.append("type", "area", "size", "heightPercent"), v -> parseNonZeroPercent(v, 100), v -> hintMeshBuilder.type().gridArea().heightPercent(v));
+            case "grid-area-center" -> ModePropertyHandler.of(prefix.append("type", "area", "center"), v -> parseHintGridAreaCenter("hint.grid-area-center", v), v -> hintMeshBuilder.type().gridArea().center(v));
+            // Deprecated alias for grid-area-center.
+            case "active-screen-grid-area-center" -> ModePropertyHandler.of(prefix.append("type", "area", "center"), v -> parseHintGridAreaCenter("hint.active-screen-grid-area-center", v), v -> hintMeshBuilder.type().gridArea().center(v));
             // Grid layout properties (viewport-filtered)
             case "grid-max-row-count" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "maxRowCount"), v -> parseUnsignedInteger(v, 1, 200), v -> hintMeshBuilder.type().gridLayout(viewportFilter).maxRowCount(v));
             case "grid-max-column-count" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "maxColumnCount"), v -> parseUnsignedInteger(v, 1, 200), v -> hintMeshBuilder.type().gridLayout(viewportFilter).maxColumnCount(v));
-            case "grid-cell-width" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "cellWidth"), v -> parseDouble(v, false, 0, 10_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).cellWidth(v));
-            case "grid-cell-height" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "cellHeight"), v -> parseDouble(v, false, 0, 10_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).cellHeight(v));
+            case "grid-cell-width" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "cellSizing", "cellWidth"), v -> parseDouble(v, false, 0, 10_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).cellWidth(v));
+            case "grid-cell-height" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "cellSizing", "cellHeight"), v -> parseDouble(v, false, 0, 10_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).cellHeight(v));
+            case "grid-cell-sizing" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "cellSizingType"), v -> parseHintCellSizingType("hint.grid-cell-sizing", v), v -> hintMeshBuilder.type().gridLayout(viewportFilter).cellSizingType(v));
             case "layout-row-count" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "layoutRowCount"), v -> parseUnsignedInteger(v, 1, 1_000_000_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).layoutRowCount(v));
             case "layout-column-count" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "layoutColumnCount"), v -> parseUnsignedInteger(v, 1, 1_000_000_000), v -> hintMeshBuilder.type().gridLayout(viewportFilter).layoutColumnCount(v));
             case "layout-row-oriented" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "layoutRowOriented"), v -> Boolean.parseBoolean(v), v -> hintMeshBuilder.type().gridLayout(viewportFilter).layoutRowOriented(v));
@@ -2260,12 +2531,13 @@ public class ConfigurationParser {
             case "selection-keys" -> ModePropertyHandler.of(prefix.append("keysByFilter", "selectionKeys"), v -> parseHintKeys(v, keyAliases, keyResolver), v -> hintMeshBuilder.keys(viewportFilter).selectionKeys(v));
             case "row-key-offset" -> ModePropertyHandler.of(prefix.append("keysByFilter", "rowKeyOffset"), v -> parseUnsignedInteger(v, 0, 1_000), v -> hintMeshBuilder.keys(viewportFilter).rowKeyOffset(v));
             // Style: main font
-            case "font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().name(v));
+            case "font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().name(v));
             case "font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().weight(v));
             case "font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().size(v));
             case "font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().hexColor(v));
             case "font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().opacity(v));
             case "font-spacing-percent" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "spacingPercent"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).fontStyle().spacingPercent(v));
+            case "font-vertical-alignment" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "verticalAlignment"), v -> FontVerticalAlignment.of(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().verticalAlignment(v));
             case "font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().outlineThickness(v));
             case "font-outline-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "outlineHexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().outlineHexColor(v));
             case "font-outline-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "outlineOpacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().outlineOpacity(v));
@@ -2278,7 +2550,7 @@ public class ConfigurationParser {
             // Style: selected font
             case "selected-font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().hexColor(v));
             case "selected-font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().opacity(v));
-            case "selected-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().name(v));
+            case "selected-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().name(v));
             case "selected-font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().weight(v));
             case "selected-font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().size(v));
             case "selected-font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "selectedFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().selectedFontStyle().outlineThickness(v));
@@ -2293,7 +2565,7 @@ public class ConfigurationParser {
             // Style: focused font
             case "focused-font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().hexColor(v));
             case "focused-font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().opacity(v));
-            case "focused-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().name(v));
+            case "focused-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().name(v));
             case "focused-font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().weight(v));
             case "focused-font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().size(v));
             case "focused-font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().outlineThickness(v));
@@ -2307,10 +2579,11 @@ public class ConfigurationParser {
             case "focused-font-shadow-vertical-offset" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "focusedFontStyle", "shadow", "verticalOffset"), v -> parseDouble(v, true, -100, 100), v -> hintMeshBuilder.style(viewportFilter).fontStyle().focusedFontStyle().shadow().verticalOffset(v));
             // Style: prefix font
             case "prefix-in-background" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixInBackground"), v -> Boolean.parseBoolean(v), v -> hintMeshBuilder.style(viewportFilter).prefixInBackground(v));
-            case "prefix-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().name(v));
+            case "prefix-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().name(v));
             case "prefix-font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().weight(v));
             case "prefix-font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().size(v));
             case "prefix-font-spacing-percent" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "spacingPercent"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().spacingPercent(v));
+            case "prefix-font-vertical-alignment" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "verticalAlignment"), v -> FontVerticalAlignment.of(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().verticalAlignment(v));
             case "prefix-font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().hexColor(v));
             case "prefix-font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().opacity(v));
             case "prefix-font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "defaultFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().defaultFontStyle().outlineThickness(v));
@@ -2325,7 +2598,7 @@ public class ConfigurationParser {
             // Style: prefix selected font
             case "prefix-selected-font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().hexColor(v));
             case "prefix-selected-font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().opacity(v));
-            case "prefix-selected-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().name(v));
+            case "prefix-selected-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().name(v));
             case "prefix-selected-font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().weight(v));
             case "prefix-selected-font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().size(v));
             case "prefix-selected-font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "selectedFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().selectedFontStyle().outlineThickness(v));
@@ -2340,7 +2613,7 @@ public class ConfigurationParser {
             // Style: prefix focused font
             case "prefix-focused-font-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "hexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().hexColor(v));
             case "prefix-focused-font-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "opacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().opacity(v));
-            case "prefix-focused-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "name"), v -> parseFontName(v, fontAvailability), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().name(v));
+            case "prefix-focused-font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().name(v));
             case "prefix-focused-font-weight" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "weight"), v -> FontWeight.of(v), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().weight(v));
             case "prefix-focused-font-size" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "size"), v -> parseDouble(v, false, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().size(v));
             case "prefix-focused-font-outline-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "prefixFontStyle", "focusedFontStyle", "outlineThickness"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).prefixFontStyle().focusedFontStyle().outlineThickness(v));
@@ -2377,13 +2650,7 @@ public class ConfigurationParser {
             case "box-height-percent" -> ModePropertyHandler.of(prefix.append("styleByFilter", "boxHeightPercent"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).boxHeightPercent(v));
             case "cell-horizontal-padding", "box-horizontal-padding" -> ModePropertyHandler.of(prefix.append("styleByFilter", "cellHorizontalPadding"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).cellHorizontalPadding(v));
             case "cell-vertical-padding", "box-vertical-padding" -> ModePropertyHandler.of(prefix.append("styleByFilter", "cellVerticalPadding"), v -> parseDouble(v, true, 0, 1000), v -> hintMeshBuilder.style(viewportFilter).cellVerticalPadding(v));
-            // Style: subgrid
-            case "subgrid-row-count" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridRowCount"), v -> parseUnsignedInteger(v, 1, 1_000), v -> hintMeshBuilder.style(viewportFilter).subgridRowCount(v));
-            case "subgrid-column-count" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridColumnCount"), v -> parseUnsignedInteger(v, 1, 1_000), v -> hintMeshBuilder.style(viewportFilter).subgridColumnCount(v));
-            case "subgrid-border-thickness" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridBorderThickness"), v -> parseDouble(v, true, 0, 10_000), v -> hintMeshBuilder.style(viewportFilter).subgridBorderThickness(v));
-            case "subgrid-border-length" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridBorderLength"), v -> parseDouble(v, true, 0, 10_000), v -> hintMeshBuilder.style(viewportFilter).subgridBorderLength(v));
-            case "subgrid-border-color" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridBorderHexColor"), v -> checkColorFormat(v), v -> hintMeshBuilder.style(viewportFilter).subgridBorderHexColor(v));
-            case "subgrid-border-opacity" -> ModePropertyHandler.of(prefix.append("styleByFilter", "subgridBorderOpacity"), v -> parseDouble(v, true, 0, 1), v -> hintMeshBuilder.style(viewportFilter).subgridBorderOpacity(v));
+            case "label-override" -> ModePropertyHandler.of(prefix.append("styleByFilter", "labelOverride"), v -> parseKeyList(v, keyAliases, keyResolver), v -> hintMeshBuilder.style(viewportFilter).labelOverride(v));
             // Style: animation & background
             case "transition-animation-enabled" -> ModePropertyHandler.of(prefix.append("styleByFilter", "transitionAnimationEnabled"), v -> Boolean.parseBoolean(v), v -> hintMeshBuilder.style(viewportFilter).transitionAnimationEnabled(v));
             case "transition-animation-duration-millis" -> ModePropertyHandler.of(prefix.append("styleByFilter", "transitionAnimationDuration"), v -> parseDuration(v), v -> hintMeshBuilder.style(viewportFilter).transitionAnimationDuration(v));
@@ -2572,14 +2839,20 @@ public class ConfigurationParser {
         return percent;
     }
 
-    private static List<Key> parseHintKeys(String propertyValue,
-                                           Map<String, KeyAlias> keyAliases,
-                                           KeyResolver keyResolver) {
+    private static List<Key> parseKeyList(String propertyValue,
+                                          Map<String, KeyAlias> keyAliases,
+                                          KeyResolver keyResolver) {
         KeyAlias alias = keyAliases.get(propertyValue);
         if (alias != null)
             return List.copyOf(alias.keys());
         String[] split = propertyValue.split("\\s+");
-        List<Key> hintKeys = Arrays.stream(split).map(keyResolver::resolve).toList();
+        return Arrays.stream(split).map(keyResolver::resolve).toList();
+    }
+
+    private static List<Key> parseHintKeys(String propertyValue,
+                                           Map<String, KeyAlias> keyAliases,
+                                           KeyResolver keyResolver) {
+        List<Key> hintKeys = parseKeyList(propertyValue, keyAliases, keyResolver);
         if (hintKeys.size() <= 1)
             // Even 1 key is not enough because we use fixed-length hints.
             throw new IllegalArgumentException(
@@ -2589,11 +2862,17 @@ public class ConfigurationParser {
     }
 
     private static HintMeshType.HintMeshTypeType parseHintMeshTypeType(String propertyKey,
-                                                                       String propertyValue) {
+                                                                       String propertyValue,
+                                                                       Set<String> positionHistoryNames) {
+        if (isPositionHistoryName(propertyValue)) {
+            if (!positionHistoryNames.contains(propertyValue))
+                throw new IllegalArgumentException(
+                        "Invalid property value in " + propertyKey + "=" + propertyValue +
+                        ": undefined position history " + propertyValue);
+            return HintMeshType.HintMeshTypeType.POSITION_HISTORY;
+        }
         return switch (propertyValue) {
             case "grid" -> HintMeshType.HintMeshTypeType.GRID;
-            case "position-history" ->
-                    HintMeshType.HintMeshTypeType.POSITION_HISTORY;
             case "ui" -> HintMeshType.HintMeshTypeType.UI;
             default -> throw new IllegalArgumentException(
                     "Invalid property value in " + propertyKey + "=" + propertyValue +
@@ -2602,27 +2881,54 @@ public class ConfigurationParser {
         };
     }
 
-    private static HintGridAreaType parseHintGridAreaType(String propertyKey, String propertyValue) {
+    private static HintGridAreaSizeSource parseHintGridAreaSizeSource(String propertyKey, String propertyValue) {
         return switch (propertyValue) {
-            case "active-screen" -> HintGridAreaType.ACTIVE_SCREEN;
-            case "active-window" -> HintGridAreaType.ACTIVE_WINDOW;
-            case "all-screens" -> HintGridAreaType.ALL_SCREENS;
+            case "active-screen" -> HintGridAreaSizeSource.ACTIVE_SCREEN;
+            case "active-window" -> HintGridAreaSizeSource.ACTIVE_WINDOW;
+            case "all-screens" -> HintGridAreaSizeSource.ALL_SCREENS;
+            case "last-selected-hint-cell" -> HintGridAreaSizeSource.LAST_SELECTED_HINT_CELL;
             default -> throw new IllegalArgumentException(
                     "Invalid property value in " + propertyKey + "=" + propertyValue +
-                    ": type should be one of " +
+                    ": should be one of " +
+                    List.of("active-screen", "active-window", "all-screens",
+                            "last-selected-hint-cell"));
+        };
+    }
+
+    private static UiHintArea parseUiHintArea(String propertyKey, String propertyValue) {
+        return switch (propertyValue) {
+            case "active-screen" -> UiHintArea.ACTIVE_SCREEN;
+            case "active-window" -> UiHintArea.ACTIVE_WINDOW;
+            case "all-screens" -> UiHintArea.ALL_SCREENS;
+            default -> throw new IllegalArgumentException(
+                    "Invalid property value in " + propertyKey + "=" + propertyValue +
+                    ": should be one of " +
                     List.of("active-screen", "active-window", "all-screens"));
         };
     }
 
-    private static ActiveScreenHintGridAreaCenter parseActiveScreenHintGridAreaCenter(
+    private static HintCellSizing.HintCellSizingType parseHintCellSizingType(
             String propertyKey, String propertyValue) {
         return switch (propertyValue) {
-            case "screen-center" -> ActiveScreenHintGridAreaCenter.SCREEN_CENTER;
-            case "mouse" -> ActiveScreenHintGridAreaCenter.MOUSE;
-            case "last-selected-hint" -> ActiveScreenHintGridAreaCenter.LAST_SELECTED_HINT;
+            case "fixed" -> HintCellSizing.HintCellSizingType.FIXED;
+            case "fit" -> HintCellSizing.HintCellSizingType.FIT;
             default -> throw new IllegalArgumentException(
                     "Invalid property value in " + propertyKey + "=" + propertyValue +
-                    ": expected one of " + List.of("screen-center", "mouse", "last-selected-hint"));
+                    ": should be one of " + List.of("fixed", "fit"));
+        };
+    }
+
+    private static HintGridAreaCenter parseHintGridAreaCenter(
+            String propertyKey, String propertyValue) {
+        return switch (propertyValue) {
+            case "screen-center" -> HintGridAreaCenter.SCREEN_CENTER;
+            case "mouse" -> HintGridAreaCenter.MOUSE;
+            case "last-selected-hint" -> HintGridAreaCenter.LAST_SELECTED_HINT;
+            case "active-window-center" -> HintGridAreaCenter.ACTIVE_WINDOW_CENTER;
+            default -> throw new IllegalArgumentException(
+                    "Invalid property value in " + propertyKey + "=" + propertyValue +
+                    ": expected one of " + List.of("screen-center", "mouse",
+                            "last-selected-hint", "active-window-center"));
         };
     }
 
@@ -2651,6 +2957,17 @@ public class ConfigurationParser {
         };
     }
 
+    private static PositionHistoryIsolation parsePositionHistoryIsolation(String propertyKey,
+                                                                         String propertyValue) {
+        return switch (propertyValue) {
+            case "none" -> PositionHistoryIsolation.NONE;
+            case "active-app" -> PositionHistoryIsolation.ACTIVE_APP;
+            default -> throw new IllegalArgumentException(
+                    "Invalid property value in " + propertyKey + "=" + propertyValue +
+                    ": expected one of " + List.of("none", "active-app"));
+        };
+    }
+
     private static ZoomCenter parseZoomCenter(String propertyKey, String propertyValue) {
         return switch (propertyValue) {
             case "screen-center" -> ZoomCenter.SCREEN_CENTER;
@@ -2660,6 +2977,17 @@ public class ConfigurationParser {
                     "Invalid property value in " + propertyKey + "=" + propertyValue +
                     ": expected one of " +
                     List.of("screen-center", "mouse", "last-selected-hint"));
+        };
+    }
+
+    private static ZoomAreaSizeSource parseZoomAreaSizeSource(String propertyKey, String propertyValue) {
+        return switch (propertyValue) {
+            case "percent" -> ZoomAreaSizeSource.PERCENT;
+            case "last-selected-hint-cell" -> ZoomAreaSizeSource.LAST_SELECTED_HINT_CELL;
+            default -> throw new IllegalArgumentException(
+                    "Invalid property value in " + propertyKey + "=" + propertyValue +
+                    ": expected one of " +
+                    List.of("percent", "last-selected-hint-cell"));
         };
     }
 
@@ -2836,6 +3164,20 @@ public class ConfigurationParser {
                         builder.lineHexColor(parent.lineHexColor());
                     if (builder.lineThickness() == null)
                         builder.lineThickness(parent.lineThickness());
+                    if (builder.lineOpacity() == null)
+                        builder.lineOpacity(parent.lineOpacity());
+                    if (builder.backgroundHexColor() == null)
+                        builder.backgroundHexColor(parent.backgroundHexColor());
+                    if (builder.backgroundOpacity() == null)
+                        builder.backgroundOpacity(parent.backgroundOpacity());
+                    if (builder.transitionAnimationEnabled() == null)
+                        builder.transitionAnimationEnabled(parent.transitionAnimationEnabled());
+                    if (builder.transitionAnimationDuration() == null)
+                        builder.transitionAnimationDuration(parent.transitionAnimationDuration());
+                    if (builder.fadeAnimationEnabled() == null)
+                        builder.fadeAnimationEnabled(parent.fadeAnimationEnabled());
+                    if (builder.fadeAnimationDuration() == null)
+                        builder.fadeAnimationDuration(parent.fadeAnimationDuration());
                 }
             };
             hintMesh = new HintMeshProperty(modeName, propertyByKey);
@@ -2881,6 +3223,12 @@ public class ConfigurationParser {
                     ZoomConfigurationBuilder parent = (ZoomConfigurationBuilder) parent_;
                     if (builder.percent() == null)
                         builder.percent(parent.percent());
+                    if (builder.areaSizeSource() == null)
+                        builder.areaSizeSource(parent.areaSizeSource());
+                    if (builder.areaWidthPercent() == null)
+                        builder.areaWidthPercent(parent.areaWidthPercent());
+                    if (builder.areaHeightPercent() == null)
+                        builder.areaHeightPercent(parent.areaHeightPercent());
                     if (builder.center() == null)
                         builder.center(parent.center());
                     if (builder.animationEnabled() == null)
@@ -2925,10 +3273,18 @@ public class ConfigurationParser {
                     builder.mouseMovement(parent.mouseMovement());
                 if (builder.type().type() == null)
                     builder.type().type(parent.type().type());
-                if (builder.type().gridArea().type() == null)
-                    builder.type().gridArea().type(parent.type().gridArea().type());
-                if (builder.type().gridArea().activeScreenHintGridAreaCenter() == null)
-                    builder.type().gridArea().activeScreenHintGridAreaCenter(parent.type().gridArea().activeScreenHintGridAreaCenter());
+                if (builder.type().gridArea().source() == null)
+                    builder.type().gridArea().source(parent.type().gridArea().source());
+                if (builder.type().gridArea().widthPercent() == null)
+                    builder.type().gridArea().widthPercent(parent.type().gridArea().widthPercent());
+                if (builder.type().gridArea().heightPercent() == null)
+                    builder.type().gridArea().heightPercent(parent.type().gridArea().heightPercent());
+                if (builder.type().gridArea().center() == null)
+                    builder.type().gridArea().center(parent.type().gridArea().center());
+                if (builder.type().uiArea() == null)
+                    builder.type().uiArea(parent.type().uiArea());
+                if (builder.type().positionHistoryName() == null)
+                    builder.type().positionHistoryName(parent.type().positionHistoryName());
                 for (var parentEntry : parent.type()
                                              .gridLayoutByFilter()
                                              .map()
@@ -2951,6 +3307,10 @@ public class ConfigurationParser {
                             HintGridLayoutBuilder::maxColumnCount,
                             childLayoutByFilter, filter))
                         childLayout.maxColumnCount(parentLayout.maxColumnCount());
+                    if (!childDoesNotNeedParentProperty(
+                            HintGridLayoutBuilder::cellSizingType, childLayoutByFilter,
+                            filter))
+                        childLayout.cellSizingType(parentLayout.cellSizingType());
                     if (!childDoesNotNeedParentProperty(
                             HintGridLayoutBuilder::cellWidth, childLayoutByFilter,
                             filter))
@@ -3077,34 +3437,41 @@ public class ConfigurationParser {
                             childStyleByFilter, filter))
                         childStyle.cellVerticalPadding(parentStyle.cellVerticalPadding());
                     if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridRowCount, childStyleByFilter,
-                            filter))
-                        childStyle.subgridRowCount(parentStyle.subgridRowCount());
-                    if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridColumnCount,
+                            HintMeshStyleBuilder::labelOverride,
                             childStyleByFilter, filter))
-                        childStyle.subgridColumnCount(
-                                parentStyle.subgridColumnCount());
-                    if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridBorderThickness,
-                            childStyleByFilter, filter))
-                        childStyle.subgridBorderThickness(
-                                parentStyle.subgridBorderThickness());
-                    if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridBorderLength,
-                            childStyleByFilter, filter))
-                        childStyle.subgridBorderLength(
-                                parentStyle.subgridBorderLength());
-                    if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridBorderHexColor,
-                            childStyleByFilter, filter))
-                        childStyle.subgridBorderHexColor(
-                                parentStyle.subgridBorderHexColor());
-                    if (!childDoesNotNeedParentProperty(
-                            HintMeshStyleBuilder::subgridBorderOpacity,
-                            childStyleByFilter, filter))
-                        childStyle.subgridBorderOpacity(
-                                parentStyle.subgridBorderOpacity());
+                        childStyle.labelOverride(
+                                parentStyle.labelOverride());
+                    for (int decorationIndex = 0;
+                         decorationIndex < childStyle.decorations().size();
+                         decorationIndex++) {
+                        final int i = decorationIndex;
+                        Decoration.DecorationBuilder cd = childStyle.decoration(i);
+                        Decoration.DecorationBuilder pd = parentStyle.decoration(i);
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).maxRowCount(), childStyleByFilter, filter))
+                            cd.maxRowCount(pd.maxRowCount());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).maxColumnCount(), childStyleByFilter, filter))
+                            cd.maxColumnCount(pd.maxColumnCount());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).labelKeys(), childStyleByFilter, filter))
+                            cd.labelKeys(pd.labelKeys());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).labelOverride(), childStyleByFilter, filter))
+                            cd.labelOverride(pd.labelOverride());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxHexColor(), childStyleByFilter, filter))
+                            cd.boxHexColor(pd.boxHexColor());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxOpacity(), childStyleByFilter, filter))
+                            cd.boxOpacity(pd.boxOpacity());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxBorderThickness(), childStyleByFilter, filter))
+                            cd.boxBorderThickness(pd.boxBorderThickness());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxBorderLength(), childStyleByFilter, filter))
+                            cd.boxBorderLength(pd.boxBorderLength());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxBorderHexColor(), childStyleByFilter, filter))
+                            cd.boxBorderHexColor(pd.boxBorderHexColor());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxBorderOpacity(), childStyleByFilter, filter))
+                            cd.boxBorderOpacity(pd.boxBorderOpacity());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).boxBorderRadius(), childStyleByFilter, filter))
+                            cd.boxBorderRadius(pd.boxBorderRadius());
+                        if (!childDoesNotNeedParentProperty(b -> b.decoration(i).closed(), childStyleByFilter, filter))
+                            cd.closed(pd.closed());
+                    }
                     if (!childDoesNotNeedParentProperty(
                             HintMeshStyleBuilder::transitionAnimationEnabled,
                             childStyleByFilter, filter))
@@ -3203,6 +3570,7 @@ public class ConfigurationParser {
         Double shadowBlur = null, shadowOpacity = null, shadowHOff = null, shadowVOff = null;
         String shadowHexColor = null;
         Integer shadowStackCount = null;
+        FontVerticalAlignment verticalAlignment = null;
         for (FontStyle.FontStyleBuilder source : sources) {
             if (source == null) continue;
             if (name == null) name = source.name();
@@ -3213,6 +3581,7 @@ public class ConfigurationParser {
             if (outlineThickness == null) outlineThickness = source.outlineThickness();
             if (outlineHexColor == null) outlineHexColor = source.outlineHexColor();
             if (outlineOpacity == null) outlineOpacity = source.outlineOpacity();
+            if (verticalAlignment == null) verticalAlignment = source.verticalAlignment();
             Shadow.ShadowBuilder sh = source.shadow();
             if (shadowBlur == null) shadowBlur = sh.blurRadius();
             if (shadowHexColor == null) shadowHexColor = sh.hexColor();
@@ -3224,7 +3593,7 @@ public class ConfigurationParser {
         target.name(name); target.weight(weight); target.size(size);
         target.hexColor(hexColor); target.opacity(opacity);
         target.outlineThickness(outlineThickness); target.outlineHexColor(outlineHexColor);
-        target.outlineOpacity(outlineOpacity);
+        target.outlineOpacity(outlineOpacity); target.verticalAlignment(verticalAlignment);
         target.shadow().blurRadius(shadowBlur); target.shadow().hexColor(shadowHexColor);
         target.shadow().opacity(shadowOpacity); target.shadow().horizontalOffset(shadowHOff);
         target.shadow().verticalOffset(shadowVOff); target.shadow().stackCount(shadowStackCount);
@@ -3301,6 +3670,33 @@ public class ConfigurationParser {
         if (fontSpacing == null && parentX != null) fontSpacing = parentX.fontStyle().spacingPercent();
         if (fontSpacing == null && parentAny != null) fontSpacing = parentAny.fontStyle().spacingPercent();
         childX.fontStyle().spacingPercent(fontSpacing);
+        // Decoration fonts (independent of the main font). Selected/focused fall back to
+        // the decoration's own default (decorations are non-interactive, but the shared
+        // HintFontStyle builds all three, so they must be non-null).
+        for (int i = 0; i < childX.decorations().size(); i++) {
+            HintFontStyle.HintFontStyleBuilder cxF = childX.decoration(i).fontStyle();
+            HintFontStyle.HintFontStyleBuilder caF = childAny == null ? null : childAny.decoration(i).fontStyle();
+            HintFontStyle.HintFontStyleBuilder pxF = parentX == null ? null : parentX.decoration(i).fontStyle();
+            HintFontStyle.HintFontStyleBuilder paF = parentAny == null ? null : parentAny.decoration(i).fontStyle();
+            FontStyle.FontStyleBuilder cxDDef = cxF.defaultFontStyle();
+            FontStyle.FontStyleBuilder caDDef = caF == null ? null : caF.defaultFontStyle();
+            FontStyle.FontStyleBuilder pxDDef = pxF == null ? null : pxF.defaultFontStyle();
+            FontStyle.FontStyleBuilder paDDef = paF == null ? null : paF.defaultFontStyle();
+            cascadeFontStyle(cxF.selectedFontStyle(), cxF.selectedFontStyle(),
+                    caF == null ? null : caF.selectedFontStyle(), cxDDef, caDDef,
+                    pxF == null ? null : pxF.selectedFontStyle(),
+                    paF == null ? null : paF.selectedFontStyle(), pxDDef, paDDef);
+            cascadeFontStyle(cxF.focusedFontStyle(), cxF.focusedFontStyle(),
+                    caF == null ? null : caF.focusedFontStyle(), cxDDef, caDDef,
+                    pxF == null ? null : pxF.focusedFontStyle(),
+                    paF == null ? null : paF.focusedFontStyle(), pxDDef, paDDef);
+            cascadeFontStyle(cxDDef, cxDDef, caDDef, pxDDef, paDDef);
+            Double spacing = cxF.spacingPercent();
+            if (spacing == null && caF != null) spacing = caF.spacingPercent();
+            if (spacing == null && pxF != null) spacing = pxF.spacingPercent();
+            if (spacing == null && paF != null) spacing = paF.spacingPercent();
+            cxF.spacingPercent(spacing);
+        }
     }
 
       @SuppressWarnings("unchecked")
@@ -3331,7 +3727,7 @@ public class ConfigurationParser {
         Property<Map<Combo, List<Command>>> noop;
         Property<Map<Combo, List<Command>>> setVariable;
         Property<Map<Combo, List<Command>>> unsetVariable;
-        Property<Map<Combo, List<Command>>> clearVariables;
+        Property<Map<Combo, List<Command>>> resetVariables;
 
         List<Combo> hintSelectCombos;
         List<Combo> hintUnselectCombos;
@@ -3364,7 +3760,7 @@ public class ConfigurationParser {
             noop = new ComboMapProperty("noop", modeName, propertyByKey);
             setVariable = new ComboMapProperty("set-variable", modeName, propertyByKey);
             unsetVariable = new ComboMapProperty("unset-variable", modeName, propertyByKey);
-            clearVariables = new ComboMapProperty("clear-variables", modeName, propertyByKey);
+            resetVariables = new ComboMapProperty("reset-variables", modeName, propertyByKey);
         }
 
           public void hintSelectCombos(List<Combo> combos) {
@@ -3454,7 +3850,7 @@ public class ConfigurationParser {
             add(commandsByCombo, noop.builder);
             add(commandsByCombo, setVariable.builder);
             add(commandsByCombo, unsetVariable.builder);
-            add(commandsByCombo, clearVariables.builder);
+            add(commandsByCombo, resetVariables.builder);
             return commandsByCombo;
         }
 

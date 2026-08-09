@@ -2,6 +2,7 @@ package mousemaster;
 
 import mousemaster.ComboMove.WaitComboMove;
 import mousemaster.ResolvedKeyComboMove.ResolvedPressComboMove;
+import mousemaster.platform.ActiveAppFinder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,34 +20,45 @@ import java.util.stream.Collectors;
 public class ComboWatcher {
 
     private static final Logger logger = LoggerFactory.getLogger(ComboWatcher.class);
-    private static final double ACTIVE_APP_POLL_INTERVAL_SECONDS = 0.05;
+
+    private static final long SLOW_KEY_EVENT_MS = 5;
+    private static final long SLOW_COMMANDS_MS = 25;
 
     private final CommandRunner commandRunner;
     private final HintManager hintManager;
     private final ActiveAppFinder activeAppFinder;
-    private final PlatformClock clock;
+    private final Clock clock;
     private final Set<Key> pressedComboPreconditionKeys;
     private final boolean logRedactKeys;
     private final Set<Key> unpressedComboPreconditionKeys;
     private final Map<Mode, Set<Key>> pressedPreconditionKeysByMode;
-    private final Map<PressedKeyGroup, Set<Key>> allKeysByPressedKeyGroup =
-            new HashMap<>();
-    private final Map<Mode, List<Map.Entry<Combo, List<Command>>>>
-            allWaitComboEntriesByMode = new HashMap<>();
-    private final Set<Combo> allWaitCombos = new HashSet<>();
+    private final Map<Mode, Set<Key>> sequenceKeysByMode;
     private Set<Key> currentModePressedPreconditionKeys;
-    private List<ComboListener> comboListeners;
+    private Set<Key> currentModeSequenceKeys;
     private List<ModeListener> modeListeners;
     private Mode baseMode;
     private Mode mutatedMode;
     private record ActiveModeMutation(Object newPropertyValue, Combo combo) {}
     private final Map<ModePropertyPath, ActiveModeMutation> activeMutations = new LinkedHashMap<>();
-    private final Set<String> activeVariables = new HashSet<>();
+    private final Set<String> activeVariables;
+    private final Set<String> initiallySetVariables;
+    private final Set<Key> virtualKeys;
     /**
      * Computed once on mode change: true if ALL MutateMode combos for this
      * field path are precondition-only (no sequence moves).
      */
     private final Map<ModePropertyPath, Boolean> preconditionOnlyByPropertyPath = new HashMap<>();
+    /**
+     * Computed once on mode change: the built-in variables referenced by some
+     * precondition-only mutation of the current mode. When a built-in variable
+     * changes but is not in here, no mutation can depend on it, so the
+     * (relatively costly) mutation refresh is skipped.
+     */
+    private final Set<Key> builtInVirtualKeysReferencedByPreconditionOnlyMutations =
+            new HashSet<>();
+    private final Set<Key> builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos =
+            new HashSet<>();
+    private boolean preconditionOnlyNonMutationComboRefreshPending;
     private boolean modeJustTimedOut;
     private ComboPreparation comboPreparation;
     private PressKeyEventProcessingSet lastProcessingSet;
@@ -80,9 +92,6 @@ public class ComboWatcher {
      */
     private Map<Combo, Instant> leadingWaitBeginTimeByCombo = new HashMap<>();
     private App lastActiveApp;
-    private boolean activeAppInitialized;
-    private double activeAppPollTimer;
-    private boolean currentModeHasAppPreconditions;
 
     private final Map<Mode, Duration> comboPreparationRetainDurationByMode;
     private final Map<Mode, Integer> comboPreparationMinRetainEventCountByMode;
@@ -94,8 +103,7 @@ public class ComboWatcher {
             boolean unbounded = false;
             for (Combo combo : mode.comboMap().commandsByCombo().keySet()) {
                 List<MoveSet> moveSets = combo.sequence().moveSets();
-                if (moveSets.stream()
-                            .allMatch(ms -> ms instanceof WaitMoveSet))
+                if (ComboSequence.allWaitMoveSets(moveSets))
                     continue;
                 Duration waitDurationSum = Duration.ZERO;
                 for (int i = 0; i < moveSets.size(); i++) {
@@ -159,10 +167,16 @@ public class ComboWatcher {
 
     public ComboWatcher(CommandRunner commandRunner, HintManager hintManager,
                         ActiveAppFinder activeAppFinder,
-                        PlatformClock clock,
+                        Clock clock,
                         Set<Key> unpressedComboPreconditionKeys,
                         Set<Key> pressedComboPreconditionKeys, boolean logRedactKeys,
-                        ModeMap modeMap) {
+                        ModeMap modeMap, Set<String> initiallySetVariables,
+                        Set<Key> virtualKeys, Set<Key> initiallyPressedVirtualKeys) {
+        this.currentlyPressedComboKeys.addAll(initiallyPressedVirtualKeys);
+        this.currentlyPressedComboKeys.add(BuiltInVirtualKey.CURRENT_OS);
+        this.activeVariables = new HashSet<>(initiallySetVariables);
+        this.initiallySetVariables = initiallySetVariables;
+        this.virtualKeys = virtualKeys;
         this.commandRunner = commandRunner;
         this.hintManager = hintManager;
         this.activeAppFinder = activeAppFinder;
@@ -186,33 +200,22 @@ public class ComboWatcher {
         }
         this.comboPreparation = ComboPreparation.empty();
         Map<Mode, Set<Key>> preconditionKeysByMode = new HashMap<>();
+        Map<Mode, Set<Key>> sequenceKeysByMode = new HashMap<>();
         for (Mode mode : modeMap.modes()) {
             Set<Key> keys = new HashSet<>();
-            List<Map.Entry<Combo, List<Command>>> allWaitEntries = new ArrayList<>();
-            for (Map.Entry<Combo, List<Command>> entry :
-                    mode.comboMap().commandsByCombo().entrySet()) {
-                Combo combo = entry.getKey();
-                PressedKeyPrecondition pressedPrecondition = combo.precondition()
-                        .keyPrecondition().pressedKeyPrecondition();
-                keys.addAll(pressedPrecondition.allKeys());
-                for (PressedKeyGroup group : pressedPrecondition.groups())
-                    allKeysByPressedKeyGroup.computeIfAbsent(group,
-                            PressedKeyGroup::allKeys);
-                if (!combo.sequence().isEmpty() &&
-                    combo.sequence().moveSets().stream()
-                            .allMatch(moveSet -> moveSet instanceof WaitMoveSet)) {
-                    allWaitEntries.add(entry);
-                    allWaitCombos.add(combo);
-                }
+            Set<Key> sequenceKeys = new HashSet<>();
+            for (Combo combo : mode.comboMap().commandsByCombo().keySet()) {
+                keys.addAll(combo.precondition()
+                                 .keyPrecondition()
+                                 .pressedKeyPrecondition()
+                                 .allKeys());
+                sequenceKeys.addAll(combo.sequence().allKeys());
             }
             preconditionKeysByMode.put(mode, keys);
-            allWaitComboEntriesByMode.put(mode, List.copyOf(allWaitEntries));
+            sequenceKeysByMode.put(mode, sequenceKeys);
         }
         this.pressedPreconditionKeysByMode = preconditionKeysByMode;
-    }
-
-    public void setComboListeners(List<ComboListener> comboListeners) {
-        this.comboListeners = comboListeners;
+        this.sequenceKeysByMode = sequenceKeysByMode;
     }
 
     public void setModeListeners(List<ModeListener> modeListeners) {
@@ -221,6 +224,25 @@ public class ComboWatcher {
 
     public Mode getMutatedMode() {
         return mutatedMode;
+    }
+
+    /**
+     * Presses or releases the built-in {@code isidling} key. Called every update tick
+     * with the idle state computed by {@link ModeController}. Precondition-only
+     * mutations are refreshed only when the state actually changes.
+     */
+    public void setIdling(boolean idling) {
+        boolean changed = idling ?
+                currentlyPressedComboKeys.add(BuiltInVirtualKey.IS_IDLING) :
+                currentlyPressedComboKeys.remove(BuiltInVirtualKey.IS_IDLING);
+        if (!changed)
+            return;
+        if (builtInVirtualKeysReferencedByPreconditionOnlyMutations
+                .contains(BuiltInVirtualKey.IS_IDLING))
+            refreshPreconditionOnlyMutations();
+        if (builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos
+                .contains(BuiltInVirtualKey.IS_IDLING))
+            preconditionOnlyNonMutationComboRefreshPending = true;
     }
 
     public record ComboWatcherUpdateResult(List<ComboAndMatch> completedCombos,
@@ -232,27 +254,16 @@ public class ComboWatcher {
 
     }
 
-    private static final ComboWatcherUpdateResult EMPTY_UPDATE_RESULT =
-            new ComboWatcherUpdateResult(List.of(), false, false, false, null,
-                    Set.of());
-
     public ComboWatcherUpdateResult update(double delta) {
-        // Handle combos that should be run when active app changes (no combo move).
-        activeAppPollTimer -= delta;
-        App activeApp = lastActiveApp;
-        boolean activeAppChanged = false;
-        if (!activeAppInitialized || activeAppPollTimer <= 0) {
-            activeAppPollTimer = ACTIVE_APP_POLL_INTERVAL_SECONDS;
-            activeApp = activeAppFinder.activeApp();
-            activeAppChanged = !Objects.equals(activeApp, lastActiveApp);
-            activeAppInitialized = true;
-        }
-        if (!activeAppChanged && lastProcessingSet == null &&
-            combosWaitingForLastMoveToComplete.isEmpty() &&
-            allWaitComboEntriesByMode.getOrDefault(baseMode, List.of()).isEmpty() &&
-            commandsWaitingForAtomicCommandToComplete.isEmpty())
-            return EMPTY_UPDATE_RESULT;
         List<ComboAndCommands> completedComboAndCommands = new ArrayList<>();
+        App activeApp = activeAppFinder.activeApp();
+        if (preconditionOnlyNonMutationComboRefreshPending) {
+            preconditionOnlyNonMutationComboRefreshPending = false;
+            processKeyEventForCurrentMode(null, false, LogTrigger.PRECONDITION_REFRESH,
+                    activeApp);
+        }
+        // Handle combos that should be run when active app changes (no combo move).
+        boolean activeAppChanged = !Objects.equals(activeApp, lastActiveApp);
         if (activeAppChanged) {
             lastActiveApp = activeApp;
             for (Map.Entry<Combo, List<Command>> entry : baseMode.comboMap()
@@ -284,15 +295,18 @@ public class ComboWatcher {
             boolean atLeastOneProcessingIsPartOfComboSequence = false;
             boolean preparationIsStillPrefixOfAtLeastOneCombo = false;
             Instant currentTime = clock.now();
+            Set<Key> virtualKeysInPreparation = virtualKeysInPreparation();
             for (var entry : lastProcessingSet.processingByCombo().entrySet()) {
                 Combo combo = entry.getKey();
                 PressKeyEventProcessing processing = entry.getValue();
                 if (processing.isPartOfComboSequence()) {
                     atLeastOneProcessingIsPartOfComboSequence = true;
-                    ComboSequenceMatch match = comboPreparation.match(combo.sequence());
+                    ComboPreparation visiblePreparation = preparationVisibleTo(
+                            combo.sequence(), virtualKeysInPreparation);
+                    ComboSequenceMatch match = visiblePreparation.match(combo.sequence());
                     if (match.hasMatch()) {
                         ResolvedKeyComboMove currentKeyMove = match.lastMatchedKeyMove();
-                        KeyEvent lastMatchedEvent = comboPreparation.events()
+                        KeyEvent lastMatchedEvent = visiblePreparation.events()
                                 .get(match.lastMatchedKeyMoveEventIndex());
                         // If the last matched MoveSet is an absorbing wait,
                         // use the wait's max duration instead of the move's.
@@ -340,9 +354,9 @@ public class ComboWatcher {
         combosWaitingForLastMoveToComplete.removeIf(
                 comboWaitingForLastMoveToComplete -> !comboWaitingForLastMoveToComplete.comboMode.equals(
                         baseMode));
+        Instant waitCheckTime = clock.now();
         for (ComboWaitingForLastMoveToComplete comboWaitingForLastMoveToComplete : combosWaitingForLastMoveToComplete) {
-            comboWaitingForLastMoveToComplete.remainingWait -= delta;
-            if (comboWaitingForLastMoveToComplete.remainingWait < 0) {
+            if (!waitCheckTime.isBefore(comboWaitingForLastMoveToComplete.deadline)) {
                 completedCombosWaitingForLastMoveToComplete.add(comboWaitingForLastMoveToComplete);
                 Combo combo = comboWaitingForLastMoveToComplete.comboAndCommands.combo;
                 ComboSequenceMatch waitingMatch = comboWaitingForLastMoveToComplete.comboAndCommands.match;
@@ -362,12 +376,19 @@ public class ComboWatcher {
             }
         }
         // Handle bare/first wait-X combos (no preceding key-event moves).
-        for (Map.Entry<Combo, List<Command>> entry :
-                allWaitComboEntriesByMode.getOrDefault(baseMode, List.of())) {
+        for (Map.Entry<Combo, List<Command>> entry : baseMode.comboMap()
+                                                             .commandsByCombo()
+                                                             .entrySet()) {
             Combo combo = entry.getKey();
             if (!combo.precondition().appPrecondition().satisfied(activeApp))
                 continue;
             ComboSequence comboSequence = combo.sequence();
+            if (comboSequence.isEmpty())
+                continue;
+            // Check: are all MoveSets wait moves (no key moves)?
+            boolean allWait = comboSequence.allWaitMoveSets();
+            if (!allWait)
+                continue;
             // Preconditions must be satisfied.
             Set<Key> currentlyPressedKeys = currentlyPressedComboKeys;
             List<ResolvedKeyComboMove> noMatchedKeyMoves = List.of();
@@ -392,9 +413,6 @@ public class ComboWatcher {
                     new ComboAndCommands(combo, entry.getValue(), ComboSequenceMatch.noMatch()));
             combosBlockedFromRerunningCommand.add(combo);
         }
-        if (!completedComboAndCommands.isEmpty()) {
-            comboListeners.forEach(ComboListener::completedCombo);
-        }
         List<Command> commandsToRun = new ArrayList<>(commandsWaitingForAtomicCommandToComplete);
         commandsWaitingForAtomicCommandToComplete.clear();
         List<Command> completedCombosCommands = longestComboCommandsLastAndDeduplicate(completedComboAndCommands);
@@ -403,16 +421,13 @@ public class ComboWatcher {
                 completedComboAndCommands.stream()
                                          .map(cac -> new ComboAndMatch(cac.combo, cac.match))
                                          .collect(Collectors.toCollection(ArrayList::new));
-        if (!completedCombosCommands.isEmpty() && logger.isDebugEnabled()) {
-            logger.debug(
-                    "Completed asynchronous combos, mode = " +
-                    baseMode.name() + ", completedCombos = " +
-                    completedCombos.stream()
-                                   .map(ComboAndMatch::combo)
-                                   .map(combo -> logger.isTraceEnabled() ?
-                                           combo.toString() : combo.label())
-                                   .toList() +
-                    ", commandsToRun = " + summarizeCommands(commandsToRun));
+        if (!commandsToRun.isEmpty() && logger.isDebugEnabled()) {
+            StringBuilder message = new StringBuilder("Asynchronous combos");
+            appendCombos(message, "completed", completedCombos.stream()
+                                                              .map(ComboAndMatch::combo)
+                                                              .toList(), baseMode);
+            message.append(" -> ").append(summarizeCommands(commandsToRun));
+            logger.debug(message.toString());
         }
         boolean hasComboPreparationBreaker =
                 // Can be from a combo finishing with a wait move.
@@ -429,7 +444,7 @@ public class ComboWatcher {
         if (hasAsyncSelfSwitch) {
             breakComboPreparation();
             comboPreparationAlreadyBroken = true;
-            processKeyEventForCurrentMode(null, false);
+            processKeyEventForCurrentMode(null, false, LogTrigger.MODE_SWITCHED, activeApp);
         }
         else if (baseMode != beforeMode) {
             if (hasComboPreparationBreaker) {
@@ -437,27 +452,72 @@ public class ComboWatcher {
                 comboPreparationAlreadyBroken = true;
             }
             PressKeyEventProcessingSet processingSet =
-                    processKeyEventForCurrentMode(null, true);
+                    processKeyEventForCurrentMode(null, true, LogTrigger.MODE_SWITCHED,
+                            activeApp);
             completedCombos.addAll(processingSet.partOfCompletedComboSequenceCombosWithMatches());
         }
-        if (activeAppChanged)
-            refreshPreconditionOnlyMutations(activeApp);
+        refreshPreconditionOnlyMutations(activeApp);
         return new ComboWatcherUpdateResult(completedCombos, preparationIsNotPrefixAnymore, hasComboPreparationBreaker, comboPreparationAlreadyBroken, comboPreparationBreakerKey, expiredCombos);
     }
 
+    private boolean isVisibleTo(ComboSequence sequence, Key key) {
+        return !virtualKeys.contains(key) || sequence.allKeys().contains(key);
+    }
+
+    private boolean isVisibleToSomeCombo(Key key) {
+        return !virtualKeys.contains(key) || currentModeSequenceKeys.contains(key);
+    }
+
+    private Set<Key> virtualKeysInPreparation() {
+        if (virtualKeys.isEmpty())
+            return Set.of();
+        Set<Key> keys = null;
+        for (KeyEvent event : comboPreparation.events()) {
+            if (!virtualKeys.contains(event.key()))
+                continue;
+            if (keys == null)
+                keys = new HashSet<>();
+            keys.add(event.key());
+        }
+        return keys == null ? Set.of() : keys;
+    }
+
+    private ComboPreparation preparationVisibleTo(ComboSequence sequence,
+                                                  Set<Key> virtualKeysInPreparation) {
+        if (virtualKeysInPreparation.isEmpty())
+            return comboPreparation;
+        // Hiding the last event would turn an older event into the suffix, matching a combo
+        // that already completed.
+        if (!isVisibleTo(sequence, comboPreparation.events().getLast().key()))
+            return comboPreparation;
+        Set<Key> hidden = new HashSet<>(virtualKeysInPreparation);
+        hidden.removeAll(sequence.allKeys());
+        return comboPreparation.without(hidden);
+    }
+
     public PressKeyEventProcessingSet keyEvent(KeyEvent event) {
+        if (!isVisibleToSomeCombo(event.key())) {
+            if (event.isPress())
+                currentlyPressedComboKeys.add(event.key());
+            else
+                currentlyPressedComboKeys.remove(event.key());
+            refreshPreconditionOnlyMutations();
+            return new PressKeyEventProcessingSet(new HashMap<>(), new HashMap<>());
+        }
+        App activeApp = activeAppFinder.activeApp();
         lastKeyEvent = event;
         // Update wait begin times: only reset for non-ignored key events.
         for (Map.Entry<Combo, Instant> entry : leadingWaitBeginTimeByCombo.entrySet()) {
             Combo combo = entry.getKey();
+            if (!isVisibleTo(combo.sequence(), event.key()))
+                continue;
             WaitComboMove waitMove = ((WaitMoveSet) combo.sequence().moveSets().getFirst()).waitMove();
             if (waitMove.matchesEvent(event))
                 continue;
-            boolean allWait = combo.sequence().moveSets().stream()
-                    .allMatch(ms -> ms instanceof WaitMoveSet);
+            boolean allWait = combo.sequence().allWaitMoveSets();
             if (allWait) {
                 // All-wait combos: always reset (they fire continuously from update()).
-                logger.debug("Resetting leading wait (all-wait, non-ignored key " + event.key().name() +
+                logger.trace("Resetting leading wait (all-wait, non-ignored key " + event.key().name() +
                         "): " + combo.label());
                 entry.setValue(event.time());
             }
@@ -468,7 +528,7 @@ public class ComboWatcher {
                 // subsequent move. Reset for all others (unrelated keys).
                 Instant beginTime = entry.getValue();
                 if (beginTime.plus(waitMove.duration().min()).isAfter(event.time())) {
-                    logger.debug("Resetting leading wait (min not elapsed, non-ignored key " +
+                    logger.trace("Resetting leading wait (min not elapsed, non-ignored key " +
                             event.key().name() + "): " + combo.label());
                     entry.setValue(event.time());
                 }
@@ -487,7 +547,7 @@ public class ComboWatcher {
                         break;
                     }
                     if (!couldMatchNextMove) {
-                        logger.debug("Resetting leading wait (unrelated key " +
+                        logger.trace("Resetting leading wait (unrelated key " +
                                 event.key().name() + "): " + combo.label());
                         entry.setValue(event.time());
                     }
@@ -515,9 +575,12 @@ public class ComboWatcher {
         }
         if (!combosWaitingForLastMoveToComplete.isEmpty()) {
             combosWaitingForLastMoveToComplete.removeIf(waiting -> {
+                Combo combo = waiting.comboAndCommands.combo;
+                if (!isVisibleTo(combo.sequence(), event.key()))
+                    return false;
                 WaitComboMove waitMove = waiting.lastWaitMove();
                 if (waitMove == null)
-                    return true; // Non-wait waiting combos: any key cancels.
+                    return currentModeSequenceKeys.contains(event.key());
                 return !waitMove.matchesEvent(event);
             });
         }
@@ -525,6 +588,8 @@ public class ComboWatcher {
         // idle-mode.macro.tap1=#!{f1}-250 +f1 #!{f1}-0-250 -f1 #!{f1}-250 -> +b -b
         if (!combosBlockedFromRerunningCommand.isEmpty()) {
             combosBlockedFromRerunningCommand.removeIf(combo -> {
+                if (!isVisibleTo(combo.sequence(), event.key()))
+                    return false;
                 MoveSet lastMoveSet = combo.sequence().moveSets().getLast();
                 if (!(lastMoveSet instanceof WaitMoveSet waitMoveSet))
                     return true;
@@ -564,10 +629,12 @@ public class ComboWatcher {
         }
         Mode beforeMode = baseMode;
         PressKeyEventProcessingSet processingSet =
-                processKeyEventForCurrentMode(event, false);
+                processKeyEventForCurrentMode(event, false, LogTrigger.KEY_EVENT, activeApp);
         if (baseMode != beforeMode && !processingSet.isComboPreparationBreaker()) {
             // Second pass to give a chance to new mode's combos to run now.
-            PressKeyEventProcessingSet secondPass = processKeyEventForCurrentMode(event, true);
+            PressKeyEventProcessingSet secondPass =
+                    processKeyEventForCurrentMode(event, true, LogTrigger.SECOND_PASS,
+                            activeApp);
             processingSet.processingByCombo().putAll(secondPass.processingByCombo());
             processingSet.matchByCombo().putAll(secondPass.matchByCombo());
         }
@@ -578,7 +645,8 @@ public class ComboWatcher {
             boolean couldBePartOfOptionalTap =
                     keyCouldBePartOfOptionalTapInAnyCombo(event.key());
             boolean ignoredByKeyMoveSet = keyEventIgnoredByFirstKeyMoveSetInAnyCombo(event);
-            if (!couldMatchOptional && !couldBePartOfOptionalTap && !ignoredByKeyMoveSet) {
+            if (!couldMatchOptional && !couldBePartOfOptionalTap && !ignoredByKeyMoveSet &&
+                !virtualKeys.contains(event.key())) {
                 comboPreparation = ComboPreparation.empty();
                 clearLeadingWaitBeginTimesExceptIgnored(event);
                 combosBlockedFromRerunningCommand.clear();
@@ -623,25 +691,45 @@ public class ComboWatcher {
         // Update lastEventTimeByKey after all processing, so that
         // lastNonIgnoredEventTime() during processKeyEventForCurrentMode
         // reflects the state before the current event arrived.
-        lastEventTimeByKey.put(event.key(), event.time());
-        if (event.isPress())
-            lastPressEventTime = event.time();
-        else
-            lastReleaseEventTime = event.time();
+        if (!virtualKeys.contains(event.key())) {
+            lastEventTimeByKey.put(event.key(), event.time());
+            if (event.isPress())
+                lastPressEventTime = event.time();
+            else
+                lastReleaseEventTime = event.time();
+        }
         lastProcessingSet = processingSet;
-        refreshPreconditionOnlyMutations();
+        refreshPreconditionOnlyMutations(activeApp);
         return processingSet;
+    }
+
+    private enum LogTrigger {
+
+        KEY_EVENT(null),
+        SECOND_PASS("second pass in new mode"),
+        MODE_SWITCHED("Mode switched"),
+        MODE_TIMED_OUT("Mode timed out"),
+        PRECONDITION_REFRESH("Precondition refresh");
+
+        private final String description;
+
+        LogTrigger(String description) {
+            this.description = description;
+        }
+
     }
 
     private PressKeyEventProcessingSet processKeyEventForCurrentMode(
             KeyEvent event,
-            boolean ignoreSwitchModeAndHintCommands) {
-        boolean debugEnabled = logger.isDebugEnabled();
-        long beforeNanos = debugEnabled ? System.nanoTime() : 0;
+            boolean ignoreSwitchModeAndHintCommands,
+            LogTrigger logTrigger,
+            App activeApp) {
+        long beforeNanos = System.nanoTime();
         Mode beforeCommandsMode = baseMode;
         Map<Combo, PressKeyEventProcessing> processingByCombo = new HashMap<>();
         Map<Combo, ComboSequenceMatch> matchByCombo = new HashMap<>();
         List<ComboAndCommands> comboAndCommandsToRun = new ArrayList<>();
+        Set<Key> virtualKeysInPreparation = virtualKeysInPreparation();
         Set<Key> currentlyPressedKeys = new HashSet<>(currentlyPressedComboKeys);
         if (event != null && event.isPress())
             currentlyPressedKeys.add(event.key());
@@ -653,18 +741,13 @@ public class ComboWatcher {
         long totalPreMatchNanos = 0;
         long totalPostMatchNanos = 0;
         Instant now = clock.now();
-        long activeAppBeforeNanos = debugEnabled ? System.nanoTime() : 0;
-        App activeApp = currentModeHasAppPreconditions ?
-                activeAppFinder.activeApp() : null;
-        long activeAppMs = debugEnabled ?
-                (long) ((System.nanoTime() - activeAppBeforeNanos) / 1e6) : 0;
         for (Map.Entry<Combo, List<Command>> entry : baseMode.comboMap()
                                                              .commandsByCombo()
                                                              .entrySet()) {
             // When a precondition key is pressed, and another key is pressed,
             // that other key should be processed only for combos that
             // contains the pressed precondition key.
-            long comboIterationStartNanos = debugEnabled ? System.nanoTime() : 0;
+            long comboIterationStartNanos = System.nanoTime();
             Combo combo = entry.getKey();
             List<Command> comboCommands = entry.getValue();
             if (!combo.precondition()
@@ -685,7 +768,7 @@ public class ComboWatcher {
                     continue;
             }
             // Bare wait combos (all MoveSets are wait) are handled in update().
-            if (allWaitCombos.contains(combo))
+            if (!combo.sequence().isEmpty() && combo.sequence().allWaitMoveSets())
                 continue;
             // Leading wait: skip until the wait duration has elapsed.
             if (!combo.sequence().isEmpty() &&
@@ -726,15 +809,14 @@ public class ComboWatcher {
                     continue;
                 }
             }
-            if (debugEnabled)
-                totalPreMatchNanos += System.nanoTime() - comboIterationStartNanos;
-            if (debugEnabled)
-                matchCallCount++;
-            long matchBeforeNanos = debugEnabled ? System.nanoTime() : 0;
-            ComboSequenceMatch match = comboPreparation.match(combo.sequence());
-            if (debugEnabled)
-                totalMatchNanos += System.nanoTime() - matchBeforeNanos;
-            long postMatchStartNanos = debugEnabled ? System.nanoTime() : 0;
+            totalPreMatchNanos += System.nanoTime() - comboIterationStartNanos;
+            matchCallCount++;
+            long matchBeforeNanos = System.nanoTime();
+            ComboSequenceMatch match = preparationVisibleTo(combo.sequence(),
+                    virtualKeysInPreparation).match(combo.sequence());
+            long matchElapsedNanos = System.nanoTime() - matchBeforeNanos;
+            totalMatchNanos += matchElapsedNanos;
+            long postMatchStartNanos = System.nanoTime();
             ResolvedKeyComboMove currentKeyMove = match.hasMatch() ?
                     match.lastMatchedKeyMove() : null;
             // If the combo has no explicit pressed precondition, we ignore the
@@ -881,14 +963,14 @@ public class ComboWatcher {
                 ComboAndCommands comboAndCommands = new ComboAndCommands(combo, commands, match);
                 combosWaitingForLastMoveToComplete.add(
                         new ComboWaitingForLastMoveToComplete(baseMode, comboAndCommands,
-                                waitMove.duration().min().toNanos() / 1e9d));
+                                clock.now().plus(waitMove.duration().min())));
             }
             else if (lastMoveIsWaitingMove) {
                 List<Command> commands = comboCommands;
                 ComboAndCommands comboAndCommands = new ComboAndCommands(combo, commands, match);
                 combosWaitingForLastMoveToComplete.add(
                         new ComboWaitingForLastMoveToComplete(baseMode, comboAndCommands,
-                                comboLastMove.duration().min().toNanos() / 1e9d));
+                                clock.now().plus(comboLastMove.duration().min())));
             }
             else {
                 List<Command> commands = comboCommands;
@@ -902,11 +984,10 @@ public class ComboWatcher {
                     commands.stream()
                             .anyMatch(switchModeOrHintPredicate)) {
                     if (logger.isDebugEnabled())
-                        logger.debug(
-                                "Ignoring the following commands because the mode was just changed to " +
-                                baseMode.name() + ": " + commands.stream()
-                                                                    .filter(switchModeOrHintPredicate)
-                                                                    .toList());
+                        logger.debug("Ignoring commands (mode just changed): " +
+                                     summarizeCommands(commands.stream()
+                                                               .filter(switchModeOrHintPredicate)
+                                                               .toList()));
                     commands = commands.stream()
                                        .filter(Predicate.not(
                                                switchModeOrHintPredicate))
@@ -915,58 +996,73 @@ public class ComboWatcher {
                 ComboAndCommands comboAndCommands = new ComboAndCommands(combo, commands, match);
                 comboAndCommandsToRun.add(comboAndCommands);
             }
-            if (debugEnabled)
-                totalPostMatchNanos += System.nanoTime() - postMatchStartNanos;
+            totalPostMatchNanos += System.nanoTime() - postMatchStartNanos;
         }
         if (newComboDuration != null) {
             previousComboMoveDuration = newComboDuration;
             ignoredWaitMoves = newIgnoredWaitMoves;
         }
-        long afterLoopNanos = debugEnabled ? System.nanoTime() : 0;
+        long afterLoopNanos = System.nanoTime();
         List<Command> commandsToRun = new ArrayList<>(commandsWaitingForAtomicCommandToComplete);
         commandsWaitingForAtomicCommandToComplete.clear();
         List<Command> completeCombosCommandsToRun =
                 longestComboCommandsLastAndDeduplicate(comboAndCommandsToRun);
         commandsToRun.addAll(completeCombosCommandsToRun);
-        long afterDeduplicateNanos = debugEnabled ? System.nanoTime() : 0;
+        long afterDeduplicateNanos = System.nanoTime();
         PressKeyEventProcessingSet processingSet =
                 new PressKeyEventProcessingSet(processingByCombo, matchByCombo);
-        if (debugEnabled) {
-            long processKeyEventDurationMs =
-                    (long) ((System.nanoTime() - beforeNanos) / 1e6);
-            long loopMs = (long) ((afterLoopNanos - beforeNanos) / 1e6);
-            long deduplicateMs =
-                    (long) ((afterDeduplicateNanos - afterLoopNanos) / 1e6);
-            List<String> comboStrings = processingByCombo.entrySet().stream()
-                                                         .filter(e -> e.getValue()
-                                                                       .isPartOfComboSequence())
-                                                         .map(Map.Entry::getKey)
-                                                         .map(combo ->
-                                                                 logger.isTraceEnabled() ?
-                                                                         combo.toString() :
-                                                                         combo.label())
-                                                         .toList();
-            String comboPreparationString = logRedactKeys ? "<redacted>" :
-                    logger.isTraceEnabled() ? comboPreparation.toString() :
-                    comboPreparation.events().size() + " events";
-            long totalMatchMs = (long) (totalMatchNanos / 1e6);
-            long preMatchMs = (long) (totalPreMatchNanos / 1e6);
-            long postMatchMs = (long) (totalPostMatchNanos / 1e6);
-            logger.debug("processKeyEventForCurrentMode ran in " + processKeyEventDurationMs +
-                         "ms (loop=" + loopMs + "ms, activeApp=" + activeAppMs + "ms, pre=" + preMatchMs + "ms, match=" + totalMatchMs + "ms, post=" + postMatchMs + "ms, deduplicate=" + deduplicateMs + "ms)" +
-                         ", mode = " + beforeCommandsMode.name() +
-                         ", comboCount = " + beforeCommandsMode.comboMap().commandsByCombo().size() +
-                         ", matchCalls = " + matchCallCount +
-                         ", event = " + (logRedactKeys ? "<redacted>" : event) +
-                         ", currentlyPressedComboKeys = " + (logRedactKeys ? "<redacted>" : currentlyPressedComboKeys) +
-                         ", comboPreparation = " + comboPreparationString +
-                         ", partOfComboSequence = " + processingSet.isPartOfComboSequence() +
-                         ", combos = " + comboStrings +
-                         ", mustBeEaten = " + processingSet.mustBeEaten() + ", commandsToRun = " +
-                         summarizeCommands(completeCombosCommandsToRun));
+        long processKeyEventDurationMs = (long) ((System.nanoTime() - beforeNanos) / 1e6);
+        long loopMs = (long) ((afterLoopNanos - beforeNanos) / 1e6);
+        long deduplicateMs = (long) ((afterDeduplicateNanos - afterLoopNanos) / 1e6);
+        if (logger.isDebugEnabled()) {
+            StringBuilder message = new StringBuilder();
+            if (event == null)
+                message.append(logTrigger.description);
+            else {
+                message.append("Key ").append(logRedactKeys ? "<redacted>" : event);
+                if (logTrigger.description != null)
+                    message.append(" (").append(logTrigger.description).append(')');
+            }
+            if (processingSet.mustBeEaten())
+                message.append(", eaten");
+            // Built-in keys crowd out the ones actually typed.
+            List<Key> pressedKeys = currentlyPressedComboKeys.stream()
+                                                             .filter(key -> !BuiltInVirtualKey.KEYS.contains(key))
+                                                             .toList();
+            if (!logRedactKeys && !pressedKeys.isEmpty())
+                message.append(", pressed ").append(pressedKeys);
+            if (!logRedactKeys) {
+                if (logger.isTraceEnabled())
+                    message.append(", buffered ").append(comboPreparation);
+                else if (!comboPreparation.events().isEmpty())
+                    message.append(", buffered ").append(comboPreparation.events());
+            }
+            appendCombos(message, "matching", processingByCombo.entrySet().stream()
+                                                               .filter(e -> e.getValue()
+                                                                             .isPartOfComboSequence())
+                                                               .map(Map.Entry::getKey)
+                                                               .toList(), beforeCommandsMode);
+            // Includes commands deferred from an earlier event.
+            if (!commandsToRun.isEmpty())
+                message.append(" -> ").append(summarizeCommands(commandsToRun));
+            if (processKeyEventDurationMs >= SLOW_KEY_EVENT_MS) {
+                long totalMatchMs = (long) (totalMatchNanos / 1e6);
+                long preMatchMs = (long) (totalPreMatchNanos / 1e6);
+                long postMatchMs = (long) (totalPostMatchNanos / 1e6);
+                message.append(", ran in ").append(processKeyEventDurationMs)
+                       .append("ms(combosTested=").append(matchCallCount)
+                       .append('/')
+                       .append(beforeCommandsMode.comboMap().commandsByCombo().size())
+                       .append(" loop=").append(loopMs)
+                       .append(" preMatch=").append(preMatchMs)
+                       .append(" match=").append(totalMatchMs)
+                       .append(" postMatch=").append(postMatchMs)
+                       .append(" deduplicate=").append(deduplicateMs)
+                       .append(')');
+            }
+            logger.debug(message.toString());
         }
         if (!comboAndCommandsToRun.isEmpty()) {
-            comboListeners.forEach(ComboListener::completedCombo);
             // Add completed combo keys before running commands so that if a
             // SwitchMode command triggers modeChanged -> refreshPreconditionOnlyMutations,
             // the completed combo keys are available for precondition checks.
@@ -975,14 +1071,11 @@ public class ComboWatcher {
                         currentlyPressedKeys, comboAndCommands.match);
             }
         }
-        long beforeRunCommandsNanos = debugEnabled ? System.nanoTime() : 0;
+        long beforeRunCommandsNanos = System.nanoTime();
         runCommands(commandsToRun);
-        if (debugEnabled) {
-            long runCommandsMs =
-                    (long) ((System.nanoTime() - beforeRunCommandsNanos) / 1e6);
-            if (runCommandsMs > 0)
-                logger.debug("runCommands took " + runCommandsMs + "ms");
-        }
+        long runCommandsMs = (long) ((System.nanoTime() - beforeRunCommandsNanos) / 1e6);
+        if (runCommandsMs >= SLOW_COMMANDS_MS && logger.isDebugEnabled())
+            logger.debug("Ran commands in " + runCommandsMs + "ms");
         return processingSet;
     }
 
@@ -1008,13 +1101,16 @@ public class ComboWatcher {
         }
         // Batch all mutations so the mode is rebuilt only once.
         boolean anyMutation = false;
-        boolean anyVariableChange = false;
-        // Process ClearVariables before Set/UnsetVariable so that
-        // clear-variables + set-variable on the same combo clears first, then sets.
+        boolean anyStateChange = false;
+        // Process ResetVariables before Set/UnsetVariable so that
+        // reset-variables + set-variable on the same combo resets first, then sets.
         for (Command command : commands) {
-            if (command instanceof Command.ClearVariables) {
-                anyVariableChange |= !activeVariables.isEmpty();
-                activeVariables.clear();
+            if (command instanceof Command.ResetVariables) {
+                // Back to the values the variables start with, not to nothing: a variable.<name>=true
+                // is a configured value, not runtime state.
+                anyStateChange |= activeVariables.removeIf(
+                        variableName -> !initiallySetVariables.contains(variableName));
+                anyStateChange |= activeVariables.addAll(initiallySetVariables);
             }
         }
         for (Command command : commands) {
@@ -1025,65 +1121,60 @@ public class ComboWatcher {
                 anyMutation = true;
             }
             else if (command instanceof Command.SetVariable setVariable) {
-                anyVariableChange |= activeVariables.add(setVariable.variableName());
+                anyStateChange |= activeVariables.add(setVariable.variableName());
             }
             else if (command instanceof Command.UnsetVariable unsetVariable) {
-                anyVariableChange |= activeVariables.remove(unsetVariable.variableName());
+                anyStateChange |= activeVariables.remove(unsetVariable.variableName());
+            }
+            else if (command instanceof Command.MacroCommand macroCommand) {
+                for (KeyMacroMove move : macroCommand.macro()
+                                                     .leadingVirtualKeyMoves(virtualKeys)) {
+                    Key key = move.keyOrAlias().key();
+                    anyStateChange |= move.press() ? currentlyPressedComboKeys.add(key) :
+                            currentlyPressedComboKeys.remove(key);
+                }
             }
         }
         commands.removeIf(c -> c instanceof Command.SetVariable ||
                                c instanceof Command.UnsetVariable ||
-                               c instanceof Command.ClearVariables);
+                               c instanceof Command.ResetVariables);
         if (anyMutation) {
             commands.removeIf(Command.MutateMode.class::isInstance);
             Mode previousMutatedMode = mutatedMode;
-            boolean traceEnabled = logger.isTraceEnabled();
-            long t0 = traceEnabled ? System.nanoTime() : 0;
+            long t0 = System.nanoTime();
             rebuildMutatedMode();
-            long t1 = traceEnabled ? System.nanoTime() : 0;
+            long t1 = System.nanoTime();
             boolean modeChanged = !mutatedMode.equals(previousMutatedMode);
-            long t2 = traceEnabled ? System.nanoTime() : 0;
+            long t2 = System.nanoTime();
             if (modeChanged)
                 notifyMutatedMode();
-            if (traceEnabled) {
-                long t3 = System.nanoTime();
-                long rebuildMs = (t1 - t0) / 1_000_000;
-                long equalsMs = (t2 - t1) / 1_000_000;
-                long notifyMs = (t3 - t2) / 1_000_000;
-                if (rebuildMs > 0 || equalsMs > 0 || notifyMs > 0)
-                    logger.trace("Mutation: rebuild=" + rebuildMs + "ms, equals=" + equalsMs + "ms, notify=" + notifyMs + "ms, changed=" + modeChanged);
-            }
+            long t3 = System.nanoTime();
+            long rebuildMs = (t1 - t0) / 1_000_000;
+            long equalsMs = (t2 - t1) / 1_000_000;
+            long notifyMs = (t3 - t2) / 1_000_000;
+            if (rebuildMs > 0 || equalsMs > 0 || notifyMs > 0)
+                logger.trace("Mutation: rebuild=" + rebuildMs + "ms, equals=" + equalsMs + "ms, notify=" + notifyMs + "ms, changed=" + modeChanged);
         }
-        if (anyVariableChange)
+        if (anyStateChange)
             refreshPreconditionOnlyMutations();
         while (!commands.isEmpty() && !commandRunner.runningAtomicCommand()) {
             Command command = commands.removeFirst();
-            if (logger.isTraceEnabled()) {
-                long commandBefore = System.nanoTime();
-                commandRunner.run(command, lastEventKey);
-                long commandMs =
-                        (System.nanoTime() - commandBefore) / 1_000_000;
-                if (commandMs > 1)
-                    logger.trace("Slow command: " + commandMs + "ms for " + command);
-            }
-            else
-                commandRunner.run(command, lastEventKey);
+            long commandBefore = System.nanoTime();
+            commandRunner.run(command, lastEventKey);
+            long commandMs = (System.nanoTime() - commandBefore) / 1_000_000;
+            if (commandMs > 1)
+                logger.trace("Slow command: " + commandMs + "ms for " + command);
         }
         // Run SwitchMode commands now to avoid losing key events meant for the next mode.
         for (int commandIndex = 0; commandIndex < commands.size(); commandIndex++) {
             Command command = commands.get(commandIndex);
             if (command instanceof Command.BreakComboPreparation ||
                 command instanceof Command.SwitchMode) {
-                if (logger.isTraceEnabled()) {
-                    long commandBefore = System.nanoTime();
-                    commandRunner.run(command, lastEventKey);
-                    long commandMs =
-                            (System.nanoTime() - commandBefore) / 1_000_000;
-                    if (commandMs > 1)
-                        logger.trace("Slow deferred command: " + commandMs + "ms for " + command);
-                }
-                else
-                    commandRunner.run(command, lastEventKey);
+                long commandBefore = System.nanoTime();
+                commandRunner.run(command, lastEventKey);
+                long commandMs = (System.nanoTime() - commandBefore) / 1_000_000;
+                if (commandMs > 1)
+                    logger.trace("Slow deferred command: " + commandMs + "ms for " + command);
                 commands.remove(commandIndex);
                 commandIndex--;
             }
@@ -1119,9 +1210,7 @@ public class ComboWatcher {
         if (groups.isEmpty())
             groups = List.of(new PressedKeyGroup(List.of()));
         for (PressedKeyGroup group : groups) {
-            Set<Key> allGroupKeys = allKeysByPressedKeyGroup.get(group);
-            if (allGroupKeys == null)
-                allGroupKeys = group.keySets().isEmpty() ? Set.of() : group.allKeys();
+            Set<Key> allGroupKeys = group.allKeys();
             // Start with currently pressed keys.
             Set<Key> candidatePressedPreconditionKeys = new HashSet<>(currentlyPressedKeys);
             // Remove keys that were absorbed by a wait (pressed during the wait, not before).
@@ -1135,6 +1224,11 @@ public class ComboWatcher {
                 if (!allGroupKeys.contains(completedKey))
                     candidatePressedPreconditionKeys.remove(completedKey);
             }
+            // A pressed virtual key is not a key the user is pressing, so it counts only
+            // where the group names it.
+            candidatePressedPreconditionKeys.removeIf(
+                    candidateKey -> virtualKeys.contains(candidateKey) &&
+                                    !allGroupKeys.contains(candidateKey));
             // Reverse-apply matched key moves: remove pressed keys, add released keys.
             for (int i = matchedKeyMoves.size() - 1; i >= 0; i--) {
                 ResolvedKeyComboMove move = matchedKeyMoves.get(i);
@@ -1155,8 +1249,17 @@ public class ComboWatcher {
             // reverse-apply above. Checking the unresolved negated pattern here
             // would incorrectly remove unrelated precondition keys.
             candidatePressedPreconditionKeys.removeIf(candidateKey ->
-                    sequenceExplainsPressedKey(combo.sequence(), candidateKey));
-            if (group.satisfiedBy(candidatePressedPreconditionKeys, allGroupKeys))
+                    combo.sequence().moveSets().stream()
+                            .filter(ms -> ms instanceof KeyMoveSet)
+                            .map(ms -> (KeyMoveSet) ms)
+                            .anyMatch(kms ->
+                                    kms.requiredMoves().stream()
+                                            .anyMatch(move -> !move.negated() && (move.isPress() || move.isTap()) &&
+                                                      optionalMoveMatchesKey(move, candidateKey)) ||
+                                    kms.optionalMoves().stream()
+                                            .anyMatch(move -> !move.negated() && (move.isPress() || move.isTap()) &&
+                                                      optionalMoveMatchesKey(move, candidateKey))));
+            if (group.satisfiedBy(candidatePressedPreconditionKeys))
                 return candidatePressedPreconditionKeys;
         }
         return null;
@@ -1204,9 +1307,23 @@ public class ComboWatcher {
         RUN_LAST;
     }
 
+    private static void appendCombos(StringBuilder message, String label, List<Combo> combos,
+                                     Mode mode) {
+        if (combos.isEmpty())
+            return;
+        String modePrefix = mode.name() + ".";
+        message.append(", ").append(label).append(" [");
+        for (Combo combo : combos) {
+            if (combo != combos.getFirst())
+                message.append(", ");
+            String comboString = logger.isTraceEnabled() ? combo.toString() : combo.label();
+            message.append(comboString.startsWith(modePrefix) ?
+                    comboString.substring(modePrefix.length()) : comboString);
+        }
+        message.append(']');
+    }
+
     private static String summarizeCommands(List<Command> commands) {
-        if (commands.isEmpty())
-            return "[]";
         List<String> parts = new ArrayList<>();
         Map<String, int[]> mutationCounts = new LinkedHashMap<>();
         for (Command command : commands) {
@@ -1223,9 +1340,9 @@ public class ComboWatcher {
         for (Map.Entry<String, int[]> entry : mutationCounts.entrySet()) {
             int count = entry.getValue()[0];
             parts.add("MutateMode[" + entry.getKey() +
-                       (count > 1 ? " ×" + count : "") + "]");
+                       (count > 1 ? " x" + count : "") + "]");
         }
-        return parts.toString();
+        return String.join(", ", parts);
     }
 
     private static CommandOrder commandOrder(Command command) {
@@ -1384,13 +1501,18 @@ public class ComboWatcher {
     }
 
     public void breakComboPreparation() {
-        if (logger.isDebugEnabled())
-            logger.debug("Breaking combos, comboPreparation = " +
-                         (logRedactKeys ? "<redacted>" :
-                                 logger.isTraceEnabled() ? comboPreparation.toString() :
-                                 comboPreparation.events().size() + " events") +
-                         ", combosWaitingForLastMoveToComplete = " +
-                         combosWaitingForLastMoveToComplete);
+        if (logger.isDebugEnabled()) {
+            StringBuilder message = new StringBuilder("Breaking combos, buffered ");
+            message.append(logRedactKeys ? "<redacted>" :
+                    logger.isTraceEnabled() ? comboPreparation.toString() :
+                    comboPreparation.events().toString());
+            appendCombos(message, "waiting for last move",
+                    combosWaitingForLastMoveToComplete.stream()
+                                                      .map(waiting -> waiting.comboAndCommands()
+                                                                             .combo())
+                                                      .toList(), baseMode);
+            logger.debug(message.toString());
+        }
         comboPreparation = ComboPreparation.empty();
         combosWaitingForLastMoveToComplete.clear();
         leadingWaitBeginTimeByCombo.clear();
@@ -1405,7 +1527,9 @@ public class ComboWatcher {
         breakComboPreparation();
         // When a mode times out to a new mode, the currentlyPressedComboKeys should not be reset.
         currentlyPressedCompletedComboKeys.clear();
-        currentlyPressedComboKeys.clear();
+        // Virtual keys are kept: these resets reconcile with the physical keyboard, and a
+        // virtual key has nothing there to reconcile with.
+        currentlyPressedComboKeys.removeIf(key -> !virtualKeys.contains(key));
     }
 
     public void reset(Key comboPreparationBreakerKey) {
@@ -1421,16 +1545,15 @@ public class ComboWatcher {
     }
 
     public void modeChanged(Mode newMode) {
+        App activeApp = activeAppFinder.activeApp();
         baseMode = newMode;
         mutatedMode = newMode;
-        currentModeHasAppPreconditions = newMode.comboMap().commandsByCombo()
-                .keySet().stream()
-                .anyMatch(combo -> !combo.precondition().appPrecondition().isEmpty());
         activeMutations.clear();
         currentModePressedPreconditionKeys =
                 pressedPreconditionKeysByMode.getOrDefault(newMode, Set.of());
+        currentModeSequenceKeys = sequenceKeysByMode.getOrDefault(newMode, Set.of());
         computePreconditionOnlyByPropertyPath();
-        if (!refreshPreconditionOnlyMutations())
+        if (!refreshPreconditionOnlyMutations(activeApp))
             notifyMutatedMode();
         leadingWaitBeginTimeByCombo.clear();
         lastEventTimeByKey.clear();
@@ -1439,7 +1562,7 @@ public class ComboWatcher {
         combosBlockedFromRerunningCommand.clear();
         if (modeJustTimedOut) {
             modeJustTimedOut = false;
-            processKeyEventForCurrentMode(null, false);
+            processKeyEventForCurrentMode(null, false, LogTrigger.MODE_TIMED_OUT, activeApp);
         }
     }
 
@@ -1557,52 +1680,51 @@ public class ComboWatcher {
         return optMove.negated() ? !matches : matches;
     }
 
-    private static boolean sequenceExplainsPressedKey(ComboSequence sequence,
-                                                       Key candidateKey) {
-        for (MoveSet moveSet : sequence.moveSets()) {
-            if (!(moveSet instanceof KeyMoveSet keyMoveSet))
-                continue;
-            if (movesExplainPressedKey(keyMoveSet.requiredMoves(), candidateKey) ||
-                movesExplainPressedKey(keyMoveSet.optionalMoves(), candidateKey))
-                return true;
-        }
-        return false;
-    }
-
-    private static boolean movesExplainPressedKey(
-            List<ComboMove.KeyComboMove> moves, Key candidateKey) {
-        for (ComboMove.KeyComboMove move : moves) {
-            if (!move.negated() && (move.isPress() || move.isTap()) &&
-                optionalMoveMatchesKey(move, candidateKey))
-                return true;
-        }
-        return false;
-    }
-
     private void computePreconditionOnlyByPropertyPath() {
         preconditionOnlyByPropertyPath.clear();
+        builtInVirtualKeysReferencedByPreconditionOnlyMutations.clear();
+        builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos.clear();
         for (Map.Entry<Combo, List<Command>> entry : baseMode.comboMap()
                                                                  .commandsByCombo()
                                                                  .entrySet()) {
             Combo combo = entry.getKey();
+            boolean isPreconditionOnly = combo.sequence().isEmpty();
+            boolean hasNonMutationCommand = false;
             for (Command command : entry.getValue()) {
                 if (command instanceof Command.MutateMode mutateMode) {
-                    boolean isPreconditionOnly = combo.sequence().isEmpty();
                     preconditionOnlyByPropertyPath.merge(mutateMode.propertyPath(),
                             isPreconditionOnly,
                             (existing, newVal) -> existing && newVal);
+                    if (isPreconditionOnly)
+                        builtInVirtualKeysReferencedByPreconditionOnlyMutations
+                                .addAll(builtInVirtualKeysReferencedBy(combo));
                 }
+                else
+                    hasNonMutationCommand = true;
             }
+            if (isPreconditionOnly && hasNonMutationCommand)
+                builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos
+                        .addAll(builtInVirtualKeysReferencedBy(combo));
         }
+    }
+
+    private static Set<Key> builtInVirtualKeysReferencedBy(Combo combo) {
+        Set<Key> keys = new HashSet<>(combo.precondition()
+                                           .keyPrecondition()
+                                           .pressedKeyPrecondition()
+                                           .allKeys());
+        keys.addAll(combo.precondition().keyPrecondition().unpressedKeySet());
+        keys.retainAll(BuiltInVirtualKey.KEYS);
+        return keys;
     }
 
 
     private boolean refreshPreconditionOnlyMutations() {
-        return refreshPreconditionOnlyMutations(currentModeHasAppPreconditions ?
-                activeAppFinder.activeApp() : null);
+        return refreshPreconditionOnlyMutations(activeAppFinder.activeApp());
     }
 
     private boolean refreshPreconditionOnlyMutations(App activeApp) {
+        boolean activeMutationsChanged = false;
         // Revert unsatisfied precondition-only mutations.
         Iterator<Map.Entry<ModePropertyPath, ActiveModeMutation>> activeMutationIterator =
                 activeMutations.entrySet().iterator();
@@ -1612,8 +1734,10 @@ public class ComboWatcher {
             if (!preconditionOnlyByPropertyPath.getOrDefault(path, false))
                 continue;
             ActiveModeMutation mutation = entry.getValue();
-            if (!isMutationComboPreconditionSatisfied(mutation.combo(), activeApp))
+            if (!isMutationComboPreconditionSatisfied(mutation.combo(), activeApp)) {
                 activeMutationIterator.remove();
+                activeMutationsChanged = true;
+            }
         }
         // Activate newly satisfied precondition-only mutations.
         for (Map.Entry<Combo, List<Command>> entry : baseMode.comboMap()
@@ -1626,12 +1750,17 @@ public class ComboWatcher {
                 continue;
             for (Command command : entry.getValue()) {
                 if (command instanceof Command.MutateMode mutateMode) {
-                    activeMutations.put(mutateMode.propertyPath(),
-                            new ActiveModeMutation(mutateMode.newPropertyValue(),
-                                    combo));
+                    ActiveModeMutation mutation =
+                            new ActiveModeMutation(mutateMode.newPropertyValue(), combo);
+                    activeMutationsChanged |= !mutation.equals(
+                            activeMutations.put(mutateMode.propertyPath(), mutation));
                 }
             }
         }
+        // The mutated mode is a function of the base mode and the active mutations,
+        // and the base mode only changes through modeChanged, which clears them.
+        if (!activeMutationsChanged)
+            return false;
         Mode previousMutatedMode = mutatedMode;
         rebuildMutatedMode();
         boolean notified = !mutatedMode.equals(previousMutatedMode);
@@ -1682,14 +1811,16 @@ public class ComboWatcher {
      private static final class ComboWaitingForLastMoveToComplete {
          private final Mode comboMode;
          private final ComboAndCommands comboAndCommands;
-         private double remainingWait;
+         /** Wall-clock time the last move's wait elapses, so the countdown is unaffected by
+          *  how long update() went without running (a delta could predate this combo). */
+         private final Instant deadline;
 
          private ComboWaitingForLastMoveToComplete(Mode baseMode,
                                                    ComboAndCommands comboAndCommands,
-                                                   double remainingWait) {
+                                                   Instant deadline) {
              comboMode = baseMode;
              this.comboAndCommands = comboAndCommands;
-             this.remainingWait = remainingWait;
+             this.deadline = deadline;
          }
 
          /** Returns the wait move if the last MoveSet is a wait, null otherwise. */
@@ -1705,8 +1836,7 @@ public class ComboWatcher {
 
         @Override
         public String toString() {
-            return "ComboWaitingForLastMoveToComplete[" + "comboAndCommands=" +
-                   comboAndCommands + ", remainingWait=" + remainingWait + ']';
+            return comboAndCommands.combo.label() + " until " + deadline;
         }
     }
 

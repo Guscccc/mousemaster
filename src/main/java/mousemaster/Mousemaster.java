@@ -12,13 +12,12 @@ import java.util.*;
 public class Mousemaster {
 
     private static final Logger logger = LoggerFactory.getLogger(Mousemaster.class);
-    private static final double ACTIVE_KEYBOARD_LAYOUT_POLL_INTERVAL_SECONDS = 0.05;
 
     private final Path configurationPath;
     private final Platform platform;
     private final WatchService watchService;
     private Configuration configuration;
-    private MouseController mouseController;
+    private MouseManager mouseManager;
     private CommandRunner commandRunner;
     private MacroPlayer macroPlayer;
     private KeyboardManager keyboardManager;
@@ -28,11 +27,14 @@ public class Mousemaster {
     private List<String> configurationProperties;
     private KeyboardLayout activeKeyboardLayout;
     private KeyboardLayout forcedActiveKeyboardLayout;
-    private double activeKeyboardLayoutPollTimer;
+    private final boolean preWarmHints;
+    private boolean logToFileEnabledByConfiguration;
 
-    public Mousemaster(Path configurationPath, Platform platform) throws IOException {
+    public Mousemaster(Path configurationPath, Platform platform, boolean preWarmHints)
+            throws IOException {
         this.configurationPath = configurationPath;
         this.platform = platform;
+        this.preWarmHints = preWarmHints;
         this.activeKeyboardLayout = platform.activeKeyboardLayout();
         QtManager.initialize();
         loadConfiguration(true);
@@ -49,65 +51,79 @@ public class Mousemaster {
             long deltaNanos = iterationBeginTime - previousIterationBeginTime;
             previousIterationBeginTime = iterationBeginTime;
             double delta = deltaNanos / 1e9d;
-            boolean traceEnabled = logger.isTraceEnabled();
-            long timeBeforeOp = traceEnabled ? iterationBeginTime : 0;
+            long timeBeforeOp = iterationBeginTime;
+            long pumpEventsNanos = 0;
             updateConfiguration();
-            long timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long updateConfigurationDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            platform.windowsMessagePump();
-            timeBeforeOp = timeAfterOp;
+            long timeAfterOp = System.nanoTime();
+            long updateConfigurationDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             updateActiveKeyboardLayout(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long updateActiveKeyboardLayoutDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long updateActiveKeyboardLayoutDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             QtManager.processEvents();
             TargetPracticeApplication.updateFromMousemaster();
+            timeAfterOp = System.nanoTime();
+            long qtDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeBeforeOp = timeAfterOp;
             platform.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long platformDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            platform.windowsMessagePump();
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long platformDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             modeController.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long modeControllerDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            timeBeforeOp = timeAfterOp;
-            mouseController.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long mouseControllerDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long modeControllerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            mouseManager.update(delta);
+            timeAfterOp = System.nanoTime();
+            long mouseControllerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             keyboardManager.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long keyboardManagerDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long keyboardManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             indicatorManager.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long indicatorManagerDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long indicatorManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             zoomManager.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            timeBeforeOp = timeAfterOp;
+            timeAfterOp = System.nanoTime();
+            long zoomManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            platform.pumpEvents();
+            timeBeforeOp = System.nanoTime();
+            pumpEventsNanos += timeBeforeOp - timeAfterOp;
             macroPlayer.update(delta);
-            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
-            long macroPlayerDuration = traceEnabled ?
-                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
-            long iterationDuration = traceEnabled ?
-                    (long) ((System.nanoTime() - iterationBeginTime) / 1e6) : 0;
-            if (iterationDuration > 10L && traceEnabled) {
+            timeAfterOp = System.nanoTime();
+            long macroPlayerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            long iterationEndTime = System.nanoTime();
+            long iterationDuration =
+                    (long) ((iterationEndTime - iterationBeginTime) / 1e6);
+            if (iterationDuration > 10L && logger.isTraceEnabled()) {
                 logger.trace("Long iteration duration: " + iterationDuration + "ms, " +
                              "updateConfigurationDuration = " + updateConfigurationDuration + "ms, " +
                              "updateActiveKeyboardLayoutDuration = " + updateActiveKeyboardLayoutDuration + "ms, " +
+                             "pumpEventsDuration = " + pumpEventsNanos / 1_000_000 + "ms, " +
+                             "qtDuration = " + qtDuration + "ms, " +
                              "platformDuration = " + platformDuration + "ms, " +
                              "modeControllerDuration = " + modeControllerDuration + "ms, " +
                              "mouseControllerDuration = " + mouseControllerDuration + "ms, " +
                              "keyboardManagerDuration = " + keyboardManagerDuration + "ms, " +
                              "indicatorManagerDuration = " + indicatorManagerDuration + "ms, " +
+                             "zoomManagerDuration = " + zoomManagerDuration + "ms, " +
                              "macroPlayerDuration = " + macroPlayerDuration + "ms");
             }
             platform.sleep();
@@ -117,11 +133,6 @@ public class Mousemaster {
     private void updateActiveKeyboardLayout(double delta) {
         if (forcedActiveKeyboardLayout != null)
             return;
-        activeKeyboardLayoutPollTimer -= delta;
-        if (activeKeyboardLayoutPollTimer > 0)
-            return;
-        activeKeyboardLayoutPollTimer =
-                ACTIVE_KEYBOARD_LAYOUT_POLL_INTERVAL_SECONDS;
         KeyboardLayout newActiveKeyboardLayout = platform.activeKeyboardLayout();
         if (!newActiveKeyboardLayout.equals(activeKeyboardLayout)) {
             activeKeyboardLayout = newActiveKeyboardLayout;
@@ -177,29 +188,36 @@ public class Mousemaster {
             activeKeyboardLayout = forcedActiveKeyboardLayout;
         if (configuration.logLevel() != null)
             MousemasterApplication.setLogLevel(configuration.logLevel());
-        if (configuration.logToFile())
-            MousemasterApplication.enableLogToFile(configuration.logFilePath());
-        else
+        MousemasterApplication.setModeColumnWidth(
+                configuration.modeMap().modes().stream()
+                             .mapToInt(mode -> mode.name().length())
+                             .max().orElse(0));
+        // Only what a configuration turned on is turned back off: --log-to-file asked for the
+        // file before there was a configuration, and no configuration mentioning nothing undoes it.
+        if (configuration.logToFile()) {
+            MousemasterApplication.enableLogToFile();
+            logToFileEnabledByConfiguration = true;
+        }
+        else if (logToFileEnabledByConfiguration) {
             MousemasterApplication.disableLogToFile();
+            logToFileEnabledByConfiguration = false;
+        }
         if (configuration.hideConsole())
-            MousemasterApplication.hideConsole();
+            platform.console().hide();
         else
-            MousemasterApplication.showConsole();
+            platform.console().show();
         logger.info((reload ? "Reloaded" : "Loaded") + " configuration " +
                     (readFile ? "file " + configurationPath + " " : "") +
                     "with active keyboard layout " + activeKeyboardLayout);
-        DiagnosticLogger.log((reload ? "Reloaded" : "Loaded") +
-                             " configuration=" + configurationPath.toAbsolutePath() +
-                             " activeLayout=" + activeKeyboardLayout +
-                             " logToFile=" + configuration.logToFile() +
-                             " logFilePath=" + configuration.logFilePath());
-        ScreenManager screenManager = new ScreenManager();
-        mouseController = new MouseController(screenManager);
-        MouseState mouseState = new MouseState(mouseController);
-        GridManager gridManager = new GridManager(screenManager, mouseController);
-        HintManager hintManager = new HintManager(configuration.maxPositionHistorySize(),
-                screenManager, mouseController);
-        commandRunner = new CommandRunner(mouseController, gridManager, hintManager);
+        ScreenManager screenManager = new ScreenManager(platform.screens());
+        mouseManager = new MouseManager(screenManager, platform.mouse());
+        MouseState mouseState = new MouseState(mouseManager);
+        GridManager gridManager = new GridManager(screenManager, mouseManager, platform.overlay());
+        HintManager hintManager =
+                new HintManager(configuration.positionHistoryConfigurationByName(),
+                        screenManager, mouseManager, platform.overlay(),
+                        platform.uiAutomation(), platform.activeAppFinder());
+        commandRunner = new CommandRunner(mouseManager, gridManager, hintManager);
         Set<Key> unpressedComboPreconditionKeys = new HashSet<>();
         Set<Key> pressedComboPreconditionKeys = new HashSet<>();
         for (Mode mode : configuration.modeMap().modes()) {
@@ -216,40 +234,42 @@ public class Mousemaster {
             }
         }
         ComboWatcher comboWatcher =
-                new ComboWatcher(commandRunner, hintManager, new ActiveAppFinder(),
+                new ComboWatcher(commandRunner, hintManager, platform.activeAppFinder(),
                         platform.clock(),
                         unpressedComboPreconditionKeys,
                         pressedComboPreconditionKeys, configuration.logRedactKeys(),
-                        configuration.modeMap());
+                        configuration.modeMap(), configuration.initiallySetVariables(),
+                        configuration.virtualKeys(), configuration.initiallyPressedVirtualKeys());
         keyboardManager = new KeyboardManager(comboWatcher, hintManager,
                 platform.keyRegurgitator());
-        macroPlayer = new MacroPlayer(platform.clock(), comboWatcher, keyboardManager);
+        macroPlayer = new MacroPlayer(platform.clock(), comboWatcher, keyboardManager, platform.keyboard());
         keyboardManager.setMacroPlayer(macroPlayer);
         KeyboardState keyboardState = new KeyboardState(keyboardManager);
-        indicatorManager = new IndicatorManager(mouseState, keyboardState);
-        zoomManager = new ZoomManager(screenManager, hintManager);
+        indicatorManager = new IndicatorManager(platform.overlay(), mouseState, keyboardState);
+        zoomManager = new ZoomManager(screenManager, hintManager, platform.overlay());
         // ComboWatcher is the sole broadcaster to ModeListeners: it broadcasts
         // on mode switch (delegated from ModeController) and on mode mutation.
         // ZoomManager must be notified after HintManager because it calls
         // lastSelectedHintPoint() which is updated by HintManager#modeChanged.
         comboWatcher.setModeListeners(
-                List.of(platform, mouseController, indicatorManager, gridManager,
+                List.of(platform, mouseManager, indicatorManager, gridManager,
                         hintManager, zoomManager));
         modeController =
-                new ModeController(configuration.modeMap(), mouseController, mouseState,
+                new ModeController(configuration.modeMap(), mouseManager, mouseState,
                         keyboardState,
                         hintManager,
                         comboWatcher);
         commandRunner.setModeController(modeController);
         commandRunner.setMacroPlayer(macroPlayer);
         hintManager.setModeController(modeController);
-        comboWatcher.setComboListeners(List.of(modeController));
         modeController.switchMode(Mode.IDLE_MODE_NAME);
-        platform.reset(mouseController, keyboardManager,
+        platform.reset(mouseManager, keyboardManager,
                 configuration.modeMap(),
-                List.of(mouseController, gridManager, hintManager, screenManager,
-                        zoomManager), activeKeyboardLayout,
-                () -> hintManager.preWarmFirstLevelHintMesh(configuration.modeMap()));
+                zoomManager,
+                List.of(mouseManager, gridManager, hintManager, screenManager,
+                        zoomManager), activeKeyboardLayout);
+        if (preWarmHints)
+            hintManager.preWarmHintMeshes(configuration.modeMap());
     }
 
 }

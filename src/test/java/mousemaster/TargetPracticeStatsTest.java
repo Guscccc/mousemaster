@@ -98,7 +98,8 @@ class TargetPracticeStatsTest {
     @Test
     void configurationParser_parsesTargetPracticeCommand() {
         KeyboardLayout keyboardLayout =
-                new KeyboardLayout("test", "test", "test", "test", List.of());
+                new KeyboardLayout("test", "test", "test", "test", null,
+                        List.of());
 
         Configuration configuration = ConfigurationParser.parse(
                 List.of("idle-mode.target-practice=+leftalt +capslock"),
@@ -117,7 +118,8 @@ class TargetPracticeStatsTest {
     @Test
     void configurationParser_canOpenTargetPracticeAndEnterPracticeMode() {
         KeyboardLayout keyboardLayout =
-                new KeyboardLayout("test", "test", "test", "test", List.of());
+                new KeyboardLayout("test", "test", "test", "test", null,
+                        List.of());
 
         Configuration configuration = ConfigurationParser.parse(
                 List.of(

@@ -1,6 +1,8 @@
 package mousemaster;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 public record HintMeshStyle(HintFontStyle fontStyle,
                             boolean prefixInBackground,
@@ -22,18 +24,14 @@ public record HintMeshStyle(HintFontStyle fontStyle,
                             double boxHeightPercent,
                             double cellHorizontalPadding,
                             double cellVerticalPadding,
-                            int subgridRowCount,
-                            int subgridColumnCount,
-                            double subgridBorderThickness,
-                            double subgridBorderLength,
-                            String subgridBorderHexColor,
-                            double subgridBorderOpacity,
+                            List<Decoration> decorations,
                             boolean transitionAnimationEnabled,
                             Duration transitionAnimationDuration,
                             boolean fadeAnimationEnabled,
                             Duration fadeAnimationDuration,
                             String backgroundHexColor,
-                            double backgroundOpacity) {
+                            double backgroundOpacity,
+                            List<Key> labelOverride) {
 
     public HintMeshStyleBuilder builder() {
         return new HintMeshStyleBuilder(this);
@@ -60,18 +58,18 @@ public record HintMeshStyle(HintFontStyle fontStyle,
         private Double boxHeightPercent;
         private Double cellHorizontalPadding;
         private Double cellVerticalPadding;
-        private Integer subgridRowCount;
-        private Integer subgridColumnCount;
-        private Double subgridBorderThickness;
-        private Double subgridBorderLength;
-        private String subgridBorderHexColor;
-        private Double subgridBorderOpacity;
+        // Index 0 = whole-area decoration, 1 = subdecoration, 2 = subsubdecoration.
+        private final List<Decoration.DecorationBuilder> decorations = new ArrayList<>(
+                List.of(new Decoration.DecorationBuilder(),
+                        new Decoration.DecorationBuilder(),
+                        new Decoration.DecorationBuilder()));
         private Boolean transitionAnimationEnabled;
         private Duration transitionAnimationDuration;
         private Boolean fadeAnimationEnabled;
         private Duration fadeAnimationDuration;
         private String backgroundHexColor;
         private Double backgroundOpacity;
+        private List<Key> labelOverride;
 
         public HintMeshStyleBuilder() {
 
@@ -98,18 +96,16 @@ public record HintMeshStyle(HintFontStyle fontStyle,
             this.boxHeightPercent = style.boxHeightPercent;
             this.cellHorizontalPadding = style.cellHorizontalPadding;
             this.cellVerticalPadding = style.cellVerticalPadding;
-            this.subgridRowCount = style.subgridRowCount;
-            this.subgridColumnCount = style.subgridColumnCount;
-            this.subgridBorderThickness = style.subgridBorderThickness;
-            this.subgridBorderLength = style.subgridBorderLength;
-            this.subgridBorderHexColor = style.subgridBorderHexColor;
-            this.subgridBorderOpacity = style.subgridBorderOpacity;
+            this.decorations.clear();
+            for (Decoration decoration : style.decorations)
+                this.decorations.add(decoration.builder());
             this.transitionAnimationEnabled = style.transitionAnimationEnabled;
             this.transitionAnimationDuration = style.transitionAnimationDuration;
             this.fadeAnimationEnabled = style.fadeAnimationEnabled;
             this.fadeAnimationDuration = style.fadeAnimationDuration;
             this.backgroundHexColor = style.backgroundHexColor;
             this.backgroundOpacity = style.backgroundOpacity;
+            this.labelOverride = style.labelOverride;
         }
 
         public HintMeshStyleBuilder prefixInBackground(
@@ -198,34 +194,12 @@ public record HintMeshStyle(HintFontStyle fontStyle,
             return this;
         }
 
-        public HintMeshStyleBuilder subgridRowCount(Integer subgridRowCount) {
-            this.subgridRowCount = subgridRowCount;
-            return this;
+        public Decoration.DecorationBuilder decoration(int index) {
+            return decorations.get(index);
         }
 
-        public HintMeshStyleBuilder subgridColumnCount(Integer subgridColumnCount) {
-            this.subgridColumnCount = subgridColumnCount;
-            return this;
-        }
-
-        public HintMeshStyleBuilder subgridBorderThickness(Double subgridBorderThickness) {
-            this.subgridBorderThickness = subgridBorderThickness;
-            return this;
-        }
-
-        public HintMeshStyleBuilder subgridBorderLength(Double subgridBorderLength) {
-            this.subgridBorderLength = subgridBorderLength;
-            return this;
-        }
-
-        public HintMeshStyleBuilder subgridBorderHexColor(String subgridBorderHexColor) {
-            this.subgridBorderHexColor = subgridBorderHexColor;
-            return this;
-        }
-
-        public HintMeshStyleBuilder subgridBorderOpacity(Double subgridBorderOpacity) {
-            this.subgridBorderOpacity = subgridBorderOpacity;
-            return this;
+        public List<Decoration.DecorationBuilder> decorations() {
+            return decorations;
         }
 
         public HintMeshStyleBuilder transitionAnimationEnabled(Boolean transitionAnimationEnabled) {
@@ -258,8 +232,18 @@ public record HintMeshStyle(HintFontStyle fontStyle,
             return this;
         }
 
+        public HintMeshStyleBuilder labelOverride(List<Key> labelOverride) {
+            this.labelOverride = labelOverride;
+            return this;
+        }
+
         public HintFontStyle.HintFontStyleBuilder fontStyle() {
             return fontStyle;
+        }
+
+        public HintMeshStyleBuilder fontStyle(HintFontStyle fontStyle) {
+            this.fontStyle = fontStyle.builder();
+            return this;
         }
 
         public Boolean prefixInBackground() {
@@ -338,30 +322,6 @@ public record HintMeshStyle(HintFontStyle fontStyle,
             return cellVerticalPadding;
         }
 
-        public Integer subgridRowCount() {
-            return subgridRowCount;
-        }
-
-        public Integer subgridColumnCount() {
-            return subgridColumnCount;
-        }
-
-        public Double subgridBorderThickness() {
-            return subgridBorderThickness;
-        }
-
-        public Double subgridBorderLength() {
-            return subgridBorderLength;
-        }
-
-        public String subgridBorderHexColor() {
-            return subgridBorderHexColor;
-        }
-
-        public Double subgridBorderOpacity() {
-            return subgridBorderOpacity;
-        }
-
         public Boolean transitionAnimationEnabled() {
             return transitionAnimationEnabled;
         }
@@ -386,10 +346,18 @@ public record HintMeshStyle(HintFontStyle fontStyle,
             return backgroundOpacity;
         }
 
+        public List<Key> labelOverride() {
+            return labelOverride;
+        }
+
         public HintMeshStyle build(HintMeshStyle defaultStyle) {
             if (defaultStyle != null) {
                 boxShadow.extend(new Shadow.ShadowBuilder(defaultStyle.boxShadow));
             }
+            List<Decoration> builtDecorations = new ArrayList<>();
+            for (int i = 0; i < decorations.size(); i++)
+                builtDecorations.add(decorations.get(i).build(
+                        defaultStyle == null ? null : defaultStyle.decorations.get(i)));
             return new HintMeshStyle(
                     fontStyle.build(),
                     prefixInBackground == null ? defaultStyle.prefixInBackground : prefixInBackground,
@@ -411,18 +379,14 @@ public record HintMeshStyle(HintFontStyle fontStyle,
                     boxHeightPercent == null ? defaultStyle.boxHeightPercent : boxHeightPercent,
                     cellHorizontalPadding == null ? defaultStyle.cellHorizontalPadding : cellHorizontalPadding,
                     cellVerticalPadding == null ? defaultStyle.cellVerticalPadding : cellVerticalPadding,
-                    subgridRowCount == null ? defaultStyle.subgridRowCount : subgridRowCount,
-                    subgridColumnCount == null ? defaultStyle.subgridColumnCount : subgridColumnCount,
-                    subgridBorderThickness == null ? defaultStyle.subgridBorderThickness : subgridBorderThickness,
-                    subgridBorderLength == null ? defaultStyle.subgridBorderLength : subgridBorderLength,
-                    subgridBorderHexColor == null ? defaultStyle.subgridBorderHexColor : subgridBorderHexColor,
-                    subgridBorderOpacity == null ? defaultStyle.subgridBorderOpacity : subgridBorderOpacity,
+                    builtDecorations,
                     transitionAnimationEnabled == null ? defaultStyle.transitionAnimationEnabled : transitionAnimationEnabled,
                     transitionAnimationDuration == null ? defaultStyle.transitionAnimationDuration : transitionAnimationDuration,
                     fadeAnimationEnabled == null ? defaultStyle.fadeAnimationEnabled : fadeAnimationEnabled,
                     fadeAnimationDuration == null ? defaultStyle.fadeAnimationDuration : fadeAnimationDuration,
                     backgroundHexColor == null ? defaultStyle.backgroundHexColor : backgroundHexColor,
-                    backgroundOpacity == null ? defaultStyle.backgroundOpacity : backgroundOpacity
+                    backgroundOpacity == null ? defaultStyle.backgroundOpacity : backgroundOpacity,
+                    labelOverride == null ? defaultStyle.labelOverride : labelOverride
             );
         }
 

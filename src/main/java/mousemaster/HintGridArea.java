@@ -1,78 +1,76 @@
 package mousemaster;
 
-public sealed interface HintGridArea {
+public record HintGridArea(HintGridAreaSize size, HintGridAreaCenter center) {
 
-    record ActiveScreenHintGridArea(ActiveScreenHintGridAreaCenter center)
-            implements HintGridArea {
-    }
-
-    record ActiveWindowHintGridArea()
-            implements HintGridArea {
-
-    }
-
-    record AllScreensHintGridArea()
-            implements HintGridArea {
-    }
-
-    default HintGridAreaBuilder builder() {
+    public HintGridAreaBuilder builder() {
         return new HintGridAreaBuilder(this);
     }
 
-    enum HintGridAreaType {
-        ACTIVE_SCREEN, ACTIVE_WINDOW, ALL_SCREENS
-    }
-
-    class HintGridAreaBuilder {
-        private HintGridAreaType type;
-        private ActiveScreenHintGridAreaCenter activeScreenHintGridAreaCenter;
+    public static class HintGridAreaBuilder {
+        private HintGridAreaSizeSource source;
+        private Double widthPercent;
+        private Double heightPercent;
+        private HintGridAreaCenter center;
 
         public HintGridAreaBuilder() {
 
         }
 
         public HintGridAreaBuilder(HintGridArea gridArea) {
-            switch (gridArea) {
-                case ActiveScreenHintGridArea activeScreenHintGridArea -> {
-                    this.type = HintGridAreaType.ACTIVE_SCREEN;
-                    this.activeScreenHintGridAreaCenter = activeScreenHintGridArea.center;
-                }
-                case ActiveWindowHintGridArea activeWindowHintGridArea -> {
-                    this.type = HintGridAreaType.ACTIVE_WINDOW;
-                }
-                case AllScreensHintGridArea allScreensHintGridArea -> {
-                    this.type = HintGridAreaType.ALL_SCREENS;
-                }
-            }
+            this.source = gridArea.size.source();
+            this.widthPercent = gridArea.size.widthPercent();
+            this.heightPercent = gridArea.size.heightPercent();
+            this.center = gridArea.center;
         }
 
-        public HintGridAreaBuilder type(HintGridAreaType type) {
-            this.type = type;
+        public HintGridAreaBuilder source(HintGridAreaSizeSource source) {
+            this.source = source;
             return this;
         }
 
-        public HintGridAreaBuilder activeScreenHintGridAreaCenter(
-                ActiveScreenHintGridAreaCenter activeScreenHintGridAreaCenter) {
-            this.activeScreenHintGridAreaCenter = activeScreenHintGridAreaCenter;
+        public HintGridAreaBuilder widthPercent(Double widthPercent) {
+            this.widthPercent = widthPercent;
             return this;
         }
 
-        public HintGridAreaType type() {
-            return type;
+        public HintGridAreaBuilder heightPercent(Double heightPercent) {
+            this.heightPercent = heightPercent;
+            return this;
         }
 
-        public ActiveScreenHintGridAreaCenter activeScreenHintGridAreaCenter() {
-            return activeScreenHintGridAreaCenter;
+        public HintGridAreaBuilder center(HintGridAreaCenter center) {
+            this.center = center;
+            return this;
+        }
+
+        public HintGridAreaSizeSource source() {
+            return source;
+        }
+
+        public Double widthPercent() {
+            return widthPercent;
+        }
+
+        public Double heightPercent() {
+            return heightPercent;
+        }
+
+        public HintGridAreaCenter center() {
+            return center;
         }
 
         public HintGridArea build() {
-            return switch (type) {
-                case ACTIVE_SCREEN ->
-                        new ActiveScreenHintGridArea(activeScreenHintGridAreaCenter);
-                case ACTIVE_WINDOW ->
-                        new ActiveWindowHintGridArea();
-                case ALL_SCREENS ->
-                        new AllScreensHintGridArea();
+            HintGridAreaSize size =
+                    new HintGridAreaSize(source, widthPercent, heightPercent);
+            return new HintGridArea(size,
+                    center != null ? center : defaultCenter(source));
+        }
+
+        private static HintGridAreaCenter defaultCenter(HintGridAreaSizeSource source) {
+            return switch (source) {
+                case ACTIVE_SCREEN, ALL_SCREENS -> HintGridAreaCenter.SCREEN_CENTER;
+                case ACTIVE_WINDOW -> HintGridAreaCenter.ACTIVE_WINDOW_CENTER;
+                case LAST_SELECTED_HINT_CELL -> HintGridAreaCenter.LAST_SELECTED_HINT;
             };
         }
     }

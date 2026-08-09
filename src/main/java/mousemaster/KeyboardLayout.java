@@ -2,6 +2,7 @@ package mousemaster;
 
 import com.google.gson.*;
 import com.google.gson.reflect.TypeToken;
+import mousemaster.platform.windows.WindowsVirtualKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,12 +19,13 @@ public final class KeyboardLayout {
 
     private static final Logger logger = LoggerFactory.getLogger(KeyboardLayout.class);
 
-    public static final Map<String, KeyboardLayout> keyboardLayoutByIdentifier = new HashMap<>();
+    private static final Map<KeyboardIdentifierAndType, KeyboardLayout> keyboardLayoutByKeyboardIdentifierAndType = new HashMap<>();
     public static final Map<String, KeyboardLayout> keyboardLayoutByShortName = new HashMap<>();
 
     static {
         InputStreamReader reader = new InputStreamReader(
-                KeyboardLayout.class.getClassLoader().getResourceAsStream("keyboard-layouts.json"),
+                KeyboardLayout.class.getClassLoader()
+                                   .getResourceAsStream("keyboard-layouts.json"),
                 StandardCharsets.UTF_8
         );
         Type listType = new TypeToken<List<KeyboardLayout>>() {}.getType();
@@ -33,48 +35,75 @@ public final class KeyboardLayout {
         long before = System.nanoTime();
         List<KeyboardLayout> keyboardLayouts = gson.fromJson(reader, listType);
         for (KeyboardLayout keyboardLayout : keyboardLayouts) {
-            keyboardLayoutByIdentifier.put(keyboardLayout.identifier, keyboardLayout);
+            if (keyboardLayout.identifier != null)
+                keyboardLayoutByKeyboardIdentifierAndType.put(
+                        new KeyboardIdentifierAndType(keyboardLayout.identifier,
+                                keyboardLayout.keyboardType), keyboardLayout);
             if (keyboardLayout.shortName != null)
                 keyboardLayoutByShortName.put(keyboardLayout.shortName, keyboardLayout);
         }
         long after = System.nanoTime();
-        logger.trace("Loaded " + keyboardLayouts.size() + " keyboard layouts in " + (after - before) / 1000_000 + "ms");
+        logger.trace("Loaded " + keyboardLayouts.size() + " keyboard layouts in " +
+                     (after - before) / 1000_000 + "ms");
     }
 
+    public static KeyboardLayout keyboardLayout(String keyboardIdentifier,
+                                                Integer keyboardType) {
+        KeyboardLayout keyboardLayout = keyboardLayoutByKeyboardIdentifierAndType.get(
+                new KeyboardIdentifierAndType(keyboardIdentifier, keyboardType));
+        if (keyboardLayout != null)
+            return keyboardLayout;
+        return keyboardLayoutByKeyboardIdentifierAndType.get(
+                new KeyboardIdentifierAndType(keyboardIdentifier, null));
+    }
 
     public static class KeyDeserializer implements JsonDeserializer<Key> {
 
         private final Map<Key, Key> cache = new HashMap<>();
 
         @Override
-        public Key deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+        public Key deserialize(JsonElement json, Type typeOfT,
+                               JsonDeserializationContext context) throws JsonParseException {
             JsonObject keyObject = json.getAsJsonObject();
-            String staticName = !keyObject.has("staticName") ? null : keyObject.get("staticName").getAsString();
-            String staticSingleCharacterName = !keyObject.has("staticSingleCharacterName") ? null : keyObject.get("staticSingleCharacterName").getAsString();
-            String character = !keyObject.has("character") ? null : keyObject.get("character").getAsString();
+            String staticName = !keyObject.has("staticName") ? null :
+                    keyObject.get("staticName").getAsString();
+            String staticSingleCharacterName =
+                    !keyObject.has("staticSingleCharacterName") ? null :
+                            keyObject.get("staticSingleCharacterName").getAsString();
+            String character = !keyObject.has("character") ? null :
+                    keyObject.get("character").getAsString();
             Key temp = new Key(staticName, staticSingleCharacterName, character);
             return cache.computeIfAbsent(temp, Function.identity());
         }
     }
 
+    // Gson deserializes the "virtualKey" JSON field into the enum by name automatically.
     public record KeyboardLayoutKey(int scanCode, WindowsVirtualKey virtualKey, Key key,
                                     String text, String name) {
+    }
 
+    /**
+     * A null keyboardType matches any keyboard type.
+     */
+    private record KeyboardIdentifierAndType(String keyboardIdentifier,
+                                             Integer keyboardType) {
     }
 
     private final String identifier;
     private final String displayName;
     private final String driverName;
     private final String shortName;
+    private final Integer keyboardType;
     private final List<KeyboardLayoutKey> keys;
 
     public KeyboardLayout(String identifier, String displayName, String driverName,
-                          String shortName,
+                          String shortName, Integer keyboardType,
                           List<KeyboardLayoutKey> keys) {
         this.identifier = identifier;
         this.displayName = displayName;
         this.driverName = driverName;
         this.shortName = shortName;
+        this.keyboardType = keyboardType;
         this.keys = keys;
     }
 
@@ -92,6 +121,10 @@ public final class KeyboardLayout {
 
     public String shortName() {
         return shortName;
+    }
+
+    public Integer keyboardType() {
+        return keyboardType;
     }
 
     public List<KeyboardLayoutKey> keys() {
@@ -138,18 +171,18 @@ public final class KeyboardLayout {
     public boolean equals(Object obj) {
         if (obj == this)
             return true;
-        if (obj == null || obj.getClass() != this.getClass())
+        if (!(obj instanceof KeyboardLayout that))
             return false;
-        var that = (KeyboardLayout) obj;
         return Objects.equals(this.identifier, that.identifier) &&
                Objects.equals(this.displayName, that.displayName) &&
                Objects.equals(this.driverName, that.driverName) &&
+               Objects.equals(this.keyboardType, that.keyboardType) &&
                Objects.equals(this.keys, that.keys);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(identifier, displayName, driverName, keys);
+        return Objects.hash(identifier, displayName, driverName, keyboardType, keys);
     }
 
     @Override
@@ -158,7 +191,7 @@ public final class KeyboardLayout {
                "identifier=" + identifier + ", " +
                "displayName=" + displayName + ", " +
                "driverName=" + driverName + ", " +
-               "shortName=" + shortName + ']';
+               "shortName=" + shortName + ", " +
+               "keyboardType=" + keyboardType + ']';
     }
-
 }

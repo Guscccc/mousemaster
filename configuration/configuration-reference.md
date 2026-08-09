@@ -252,14 +252,18 @@ When shift is released, the property reverts to its default. Mutations are most 
 normal-mode.indicator.idle.color=#00FF00 | _{leftctrl} -> #FF0000
 ```
 
-Mutations can also be driven by [variables](combo-reference.md#variables) (boolean flags settable from combos) instead of held keys, so the value persists across mode switches and survives key releases:
+Mutations can also be driven by [virtual keys](combo-reference.md#virtual-keys) instead of held keys, so the value
+persists across mode switches and survives key releases:
 
 ```properties
-# Toggle iszoom on/off with z, change zoom percent based on the variable
-hint-mode.set-variable.iszoom=_{!iszoom} +z
-hint-mode.unset-variable.iszoom=_{iszoom} +z
+# Toggle iszoom on/off with z, change zoom percent based on the virtual key
+virtual-keys=iszoom
+hint-mode.macro.setiszoom=^{iszoom} +z -> #iszoom
+hint-mode.macro.unsetiszoom=_{iszoom} +z -> ~iszoom
 hint-mode.zoom.percent=1 | _{iszoom} -> 30
 ```
+
+A virtual key starts released, and reloading the configuration returns every one to released.
 
 When mutating an indicator or hint font property, related properties are automatically updated. For example, mutating `font-color` also mutates `selected-font-color`, `focused-font-color`, and the corresponding prefix variants (unless they were explicitly set in the configuration). Mutating `indicator.idle.color` also mutates `move`, `wheel`, `mouse-press`, etc.
 
@@ -438,6 +442,7 @@ hint2-2-mode.zoom.center=last-selected-hint
 - `zoom.percent` must be greater than or equal to 1.0 (100%).
 - `zoom.center` can either be `screen-center`, `mouse`
   or `last-selected-hint`.
+- On macOS, zooming needs the Screen Recording permission to capture what it magnifies.
 
 Optional animation can be enabled to smoothly transition in and out of zoom:
 ```properties
@@ -503,17 +508,19 @@ hint-mode.hint.type=grid
 
 The **`type`** property determines what hints are displayed:
 - `grid`: Displays a grid of hints laid out across the screen
-- `position-history`: Displays discrete absolutely positioned hints at previously saved positions (see [Position history](#position-history))
-- `ui`: Displays hints at interactive UI elements of the active window
+- `position-history`, or any `<name>-position-history`: Displays discrete absolutely positioned hints at the positions saved in that history (see [Position history](#position-history))
+- `ui`: Displays hints at interactive UI elements (see [UI hints](#ui-hints))
 
 ### UI hints
 
-UI hints use the Windows UI Automation API to detect interactive elements (buttons, links,
-text fields, checkboxes, etc.) in the active window and display a hint label on each one.
+UI hints detect interactive elements (buttons, links, text fields, checkboxes, etc.) and display
+a hint label on each one, with the UI Automation API on Windows and the Accessibility API on macOS.
+On macOS this needs the Accessibility permission, without which no element is found.
 Unlike grid hints, UI hints are positioned based on the UI elements' locations.
 
 ```properties
 ui-hint-mode.hint.type=ui
+ui-hint-mode.hint.ui-area=active-screen
 ui-hint-mode.hint.selection-keys=selectionkey
 ui-hint-mode.hint.select=+selectionkey
 ui-hint-mode.hint.undo=backspace
@@ -528,6 +535,22 @@ ui-hint-mode.hint.cell-vertical-padding=0
 ui-hint-mode.hint.box-border-radius=3
 ```
 
+**`ui-area`** selects the windows the elements are looked for in (default
+`active-screen`, the same default as the grid area):
+- `active-screen`: Every visible window on the screen with the mouse cursor
+- `all-screens`: Every visible window on every connected screen
+- `active-window`: The active window, and its popups (menus, dropdowns, dialogs). A popup
+  is hinted even where it extends past the window.
+
+With `active-screen` and `all-screens`, elements are cropped to that region, and elements
+covered by a window drawn over theirs are left out, so a hint is only shown where the
+click it performs would reach the element. Windows of another virtual desktop and
+suspended apps are left out. Scanning several windows takes longer than scanning one: the
+hints appear once the scan is over, mousemaster stays responsive in the meantime.
+
+`ui-area` and the `grid-area*` properties are exclusive: `ui-area` only applies to
+`hint.type=ui`, and setting `grid-area` on a UI hint mode is rejected.
+
 UI hints use the same appearance properties as other hint types (`box-*`, `font-*`, etc.).
 The `cell-horizontal-padding` and `cell-vertical-padding` properties are particularly useful
 for UI hints since the hint boxes are sized to fit the label text rather than a fixed grid
@@ -540,28 +563,58 @@ The following properties control where hints appear and how they're arranged:
 ```properties
 # Hint area configuration
 hint-mode.hint.grid-area=active-screen
-hint-mode.hint.active-screen-grid-area-center=screen-center
+hint-mode.hint.grid-area-center=screen-center
 
 # Grid layout configuration
 hint-mode.hint.grid-cell-width=74
 hint-mode.hint.grid-cell-height=36
+hint-mode.hint.grid-cell-sizing=fixed
 hint-mode.hint.layout-row-count=6
 hint-mode.hint.layout-column-count=5
 ```
 
-- **`grid-area`**: Determines where hints are displayed:
-  - `active-screen`: Only on the screen with the mouse cursor
-  - `active-window`: Only in the currently active window
-  - `all-screens`: Across all connected screens
+The grid area is two independent settings: **`grid-area`** sets the area's *size*,
+**`grid-area-center`** sets the point the area is *centered* on.
 
-- **`active-screen-grid-area-center`**: Sets the center point for the hint grid:
+- **`grid-area`**:
+  - `active-screen`: The screen with the mouse cursor
+  - `active-window`: The currently active window
+  - `all-screens`: Every connected screen (one grid per screen — `grid-area-center` does not apply)
+  - `last-selected-hint-cell`: The cell of the last selected hint (for a recursive grid)
+
+  `grid-area` only applies to `hint.type=grid`. What `hint.type=ui` scans is selected by
+  `ui-area` (see [UI hints](#ui-hints)).
+
+- **`grid-area-width-percent`** / **`grid-area-height-percent`**: Scale the area to a
+  fraction of that region, keeping it centered on `grid-area-center` (default `1.0`).
+  E.g. `grid-area=active-screen` + `grid-area-width-percent=0.5` covers the middle 50%
+  of the screen's width. Works with both `grid-cell-sizing=fit` and `=fixed`.
+
+- **`grid-area-center`** (point the area is centered on):
   - `screen-center`: Center of the screen
   - `mouse`: Current mouse position
   - `last-selected-hint`: Position of the last selected hint
+  - `active-window-center`: Center of the active window
+
+  When omitted, the center defaults per size: `active-screen`/`all-screens` →
+  `screen-center`, `active-window` → `active-window-center`, `last-selected-hint-cell` →
+  `last-selected-hint` (grid stays over the cell). The size and center compose
+  freely — e.g. an `active-window`-sized grid with `grid-area-center=mouse` is a
+  window-sized grid centered on the cursor.
+
+  `active-screen-grid-area-center` is a deprecated alias for `grid-area-center`.
 
 - **Grid dimensions**: Control the size of each hint cell:
   - `grid-cell-width`: Width of each hint cell in pixels
   - `grid-cell-height`: Height of each hint cell in pixels
+
+  The sizes are unzoomed pixels, so the zoom scales them: under a `zoom.percent` of 5, a
+  cell of width 10 is drawn 50 pixels wide and still covers 10 pixels of the magnified
+  content. A grid therefore keeps its shape, and its hint keys, whatever the zoom.
+
+- **`grid-cell-sizing`**: How cell size is determined:
+  - `fixed` (default): cells are `grid-cell-width` x `grid-cell-height` pixels, and `grid-max-row-count`/`grid-max-column-count` cap how many fit.
+  - `fit`: cells are sized to fill the area with exactly `grid-max-row-count` x `grid-max-column-count` cells (the pixel sizes are ignored). Useful for a fixed grid shape (e.g. 3x3) that adapts to any screen, and for a recursive grid via `grid-area=last-selected-hint-cell`.
 
 - **Grid arrangement**: Control the number of rows and columns:
   - `layout-row-count`: Number of rows in the hint grid
@@ -608,6 +661,7 @@ hint-mode.hint.undo=backspace
 hint-mode.to.normal-mode=+selectionkey
 hint-mode.hint.mouse-movement=mouse-follows-selected-hint
 hint-mode.hint.eat-unused-selection-keys=true
+hint-mode.hint.label-override=plus
 ```
 
 - **`selection-keys`**: Keys that can be pressed to select hints
@@ -620,6 +674,7 @@ hint-mode.hint.eat-unused-selection-keys=true
   - `mouse-follows-hint-grid-center`: Mouse moves to the center of the hint grid
   - Use `no-movement` when the next mode will be another hint grid
 - **`eat-unused-selection-keys`**: If `false`, selection keys not used in the current hint display can be used in combos
+- **`label-override`**: Draws a fixed marker in every hint cell instead of each hint's own keys — visual only, you still press the real keys to select. The value is a key sequence rendered as the label: `plus` shows `+`, `plus plus` shows `++`. Useful for positional grids (e.g. a 3×3 recursive grid) where the per-cell letters are just clutter. Default: unset (each hint shows its own key sequence).
 
 ### Hint appearance
 
@@ -644,6 +699,22 @@ hint-mode.hint.box-shadow-vertical-offset=2
 # Box size relative to the grid cell (for the hint grid only)
 hint-mode.hint.box-width-percent=1.0
 hint-mode.hint.box-height-percent=1.0
+
+# Decorations: purely visual grids drawn over the hints. subdecoration is drawn inside
+# each hint cell (a preview of the next level; was subgrid), subsubdecoration inside each
+# of those (was subsubgrid), and decoration spans the whole hint grid as one big cell.
+# Set subdecoration-label-keys to label the cells.
+hint-mode.hint.subdecoration-max-row-count=1
+hint-mode.hint.subdecoration-max-column-count=1
+hint-mode.hint.subdecoration-label-keys=
+hint-mode.hint.subdecoration-box-border-thickness=1
+hint-mode.hint.subdecoration-box-border-length=10000
+hint-mode.hint.subdecoration-box-border-color=#FFFFFF
+hint-mode.hint.subdecoration-box-border-opacity=1.0
+hint-mode.hint.subdecoration-closed=false
+hint-mode.hint.subdecoration-font-size=10
+hint-mode.hint.subdecoration-font-color=#FFFFFF
+hint-mode.hint.subdecoration-font-opacity=1.0
 
 # Cell padding for UI hints and position history hints only
 hint-mode.hint.cell-horizontal-padding=0
@@ -701,6 +772,19 @@ hint-mode.hint.background-opacity=0
   - `box-shadow-vertical-offset`: Vertical shadow offset (-100 to 100, default 0).
   - `background-color`: Background color behind all hint boxes, mostly useful for UI hints (hex, default #000000).
   - `background-opacity`: Background opacity, mostly useful for UI hints (0-1, default 0 = no background).
+
+- Decorations: purely visual grids drawn over the hints. Three levels share one set of
+  properties, prefixed by how deep they sit: `decoration-` spans the whole hint grid as one
+  big cell; `subdecoration-` is drawn inside each hint cell (a preview of the next level);
+  `subsubdecoration-` is drawn inside each subdecoration cell. All levels can be used at the same time.
+  - `<level>-max-row-count` / `<level>-max-column-count`: How many rows/columns to divide the area into (default 1 = disabled).
+  - `<level>-label-keys`: Keys whose hint-style labels are drawn in the cells (accepts a key-alias; empty = lines only, no labels). Labels are generated like the main grid, so they are 1- or 2-char depending on cell count vs. key count. (These are previews, not a selection.)
+  - `<level>-label-override`: A fixed label drawn in every cell (e.g. `plus` for a `+`), overriding label-keys.
+  - `<level>-font-size` / `<level>-font-color` / `<level>-font-opacity` / `<level>-font-spacing-percent` (and `-font-name`, `-font-weight`, `-font-outline-*`, `-font-shadow-*`): Font of the cell labels.
+  - `<level>-box-color` / `<level>-box-opacity`: Cell fill.
+  - `<level>-box-border-thickness` / `<level>-box-border-color` / `<level>-box-border-opacity` / `<level>-box-border-radius`: The lines. (Names mirror the top-level `box-border-*`.)
+  - `<level>-box-border-length`: Length of each line; high values (default 10000) draw continuous lines, low values draw short marks (e.g. a `+` at the center of a 2x2 decoration).
+  - `<level>-closed`: Whether the decoration draws its own outer perimeter (default false). When false, only interior lines are drawn (the hint box border acts as the outer edge); set true for a fully-enclosed grid that does not rely on the parent border.
 
 - Font appearance: controls how hint labels appear
     - `font-spacing-percent`: Controls character spacing (0=touching, 1=evenly distributed, 0.5=minimal spacing with alignment)
@@ -781,7 +865,7 @@ hint1-mode.hint.mouse-movement=no-movement
 hint2-mode.hint.type=grid
 hint2-mode.hint.grid-area=active-screen
 # Center on last selected hint
-hint2-mode.hint.active-screen-grid-area-center=last-selected-hint
+hint2-mode.hint.grid-area-center=last-selected-hint
 # 3x8 grid
 hint2-mode.hint.grid-max-row-count=3
 hint2-mode.hint.grid-max-column-count=8
@@ -816,6 +900,15 @@ grid-mode.grid.column-count=2
 grid-mode.grid.line-visible=true
 grid-mode.grid.line-color=#FF0000
 grid-mode.grid.line-thickness=1
+grid-mode.grid.line-opacity=1.0
+grid-mode.grid.background-color=#FF0000
+grid-mode.grid.background-opacity=0.1
+
+# Grid transition and fade animations
+grid-mode.grid.transition-animation-enabled=true
+grid-mode.grid.transition-animation-duration-millis=100
+grid-mode.grid.fade-animation-enabled=true
+grid-mode.grid.fade-animation-duration-millis=100
 ```
 
 - **`grid-area`**: Determines where the grid is displayed:
@@ -834,6 +927,17 @@ grid-mode.grid.line-thickness=1
   - `line-visible`: Whether to show grid lines
   - `line-color`: Color of grid lines (hex format)
   - `line-thickness`: Thickness of grid lines in pixels
+  - `line-opacity`: Opacity of grid lines (0.0 = transparent, 1.0 = opaque). Default 1.0.
+  - `background-color`: Fill color of the grid area, behind the lines (default #FF0000).
+  - `background-opacity`: Opacity of the background fill (default 0.1).
+
+- Grid transition animation: eases the grid to its new position and size when it changes (e.g. after `shrink-grid` or `move-grid`):
+  - `transition-animation-enabled`: Whether to animate grid transitions. Default enabled.
+  - `transition-animation-duration-millis`: Animation duration in milliseconds. Default 100.
+
+- Grid fade animation: fades the grid in and out when it appears and disappears:
+  - `fade-animation-enabled`: Whether to fade the grid in/out. Default enabled.
+  - `fade-animation-duration-millis`: Fade duration in milliseconds. Default 100.
 
 ### Grid positioning and insets
 
@@ -932,9 +1036,9 @@ grid-mode.move-to-grid-center=+space
   - Useful for quick centering after grid manipulation
   - Example: `move-to-grid-center` places the mouse at the grid's center point
 
-### Grid navigation workflow
+### Recursive grid navigation workflow
 
-A typical grid navigation workflow:
+A typical recursive grid navigation workflow:
 
 1. Enter grid mode (divides screen into a 2×2 grid)
 2. Use shrink commands to narrow down to the target area
@@ -947,7 +1051,7 @@ A typical grid navigation workflow:
 # Enter grid mode from normal mode
 normal-mode.to.grid-mode=+g
 
-# Option 1: Grid navigation with WASD keys
+# Option 1: Recursive grid navigation with WASD keys
 grid-mode.shrink-grid.up=+w
 grid-mode.shrink-grid.down=+s
 grid-mode.shrink-grid.left=+a
@@ -973,7 +1077,7 @@ grid-mode.to.normal-mode=+escape
 Alternatively, you could use arrow keys instead of WASD:
 
 ```properties
-# Option 2: Grid navigation with arrow keys
+# Option 2: Recursive grid navigation with arrow keys
 grid-mode.shrink-grid.up=+uparrow
 grid-mode.shrink-grid.down=+downarrow
 grid-mode.shrink-grid.left=+leftarrow
@@ -992,6 +1096,9 @@ App aliases allow you to group applications together and create mode switches ba
 
 ```properties
 app-alias.browserapp=firefox.exe chrome.exe edge.exe
+
+# An executable name containing a space, as macOS ones often do, goes in double quotes:
+app-alias.settingsapp="System Settings" "Activity Monitor"
 ```
 
 App aliases work similarly to key aliases, but instead of grouping keys, they group application executable names.
@@ -1021,7 +1128,7 @@ Position history allows you to save mouse positions and quickly return to them l
 
 ```properties
 # Set the maximum number of positions to remember
-max-position-history-size=16
+position-history.max-size=16
 
 # Define a key to save the current mouse position
 normal-mode.position-history.save-position=+f1
@@ -1030,13 +1137,47 @@ normal-mode.position-history.save-position=+f1
 normal-mode.position-history.clear=+f2
 ```
 
-- **`max-position-history-size`**: Maximum number of positions that can be stored (older positions are removed when this limit is reached)
+- **`max-size`**: Maximum number of positions that can be stored (older positions are removed when this limit is reached). Default 16.
 - **`save-position`**: Command to save the current mouse position to history
 - **`clear`**: Command to clear all saved positions
 
+### Several position histories
+
+Position history names end with `-position-history`, the same way mode names end with
+`-mode`. Every command and every hint mode names the history it acts on, and
+`position-history` alone is the default one:
+
+```properties
+# Two isolated histories, with their own sizes
+browser-position-history.max-size=4
+normal-mode.position-history.save-position=+f1
+normal-mode.browser-position-history.save-position=_{browserapp} +f2
+normal-mode.browser-position-history.clear=+f3
+```
+
+A history exists as soon as a mode defines a command for it. Positions saved in one history are invisible to the others, and each history has its own cycling position.
+
+### Isolating a position history
+
+A history can keep a separate list of positions for each app, so that saving a position in
+one app never shows it in another:
+
+```properties
+browser-position-history.isolation=active-app
+browser-position-history.max-size=4
+```
+
+- **`isolation`**: What the history keeps a separate list of positions for. `active-app`
+  isolates by the active app, identified by its executable name. `none` (default): one list
+  shared by every app.
+
+Every command and the hints act on the list of the app that is active when they run, so
+`max-size` applies to each app's list, and `clear` only clears the active app's list. Unlike
+naming a history per app, this needs no knowledge of which apps exist.
+
 ### Using position history with hints
 
-Position history works in conjunction with a hint mode of type `position-history`:
+Position history works in conjunction with a hint mode whose type is the name of the history:
 
 ```properties
 # Configure a hint mode to use position history
@@ -1045,6 +1186,15 @@ position-hint-mode.hint.selection-keys=a b c d e f g h i j k l m n o p q r s t u
 
 # Switch to position hint mode
 normal-mode.to.position-hint-mode=+p
+
+# A hint mode for the browser history
+browser-hint-mode.hint.type=browser-position-history
+```
+
+Because `hint.type` can be combo-triggered, one hint mode can show different histories:
+
+```properties
+position-hint-mode.hint.type=position-history | _{browserapp} -> browser-position-history
 ```
 
 When you enter a position history hint mode:
@@ -1134,6 +1284,37 @@ The output uses the following syntax:
   combo system. They can trigger other mousemaster commands (including mode switches). Use this for
   automating mousemaster itself.
 
+### Virtual keys
+
+Sometimes a macro needs a key purely as an internal signal — e.g. to bracket a region
+of the macro and gate a mode property on it — without any risk of colliding with a real
+key on the keyboard. Declare such keys with `virtual-keys` (a global, space-separated
+list):
+
+```properties
+virtual-keys=drilling
+```
+
+A virtual key can never be produced by hardware, is never sent to the
+OS, and is only ever pressed/released by a macro via `#`/`~`. It can be used anywhere a
+real key can in the combo system — in a macro's `#`/`~` moves, and in `_{}`/`^{}`
+preconditions — but using it as an OS move (`+`/`-`) is a configuration error.
+
+Declaring it (rather than relying on a name that happens not to exist) keeps typo
+detection: an undeclared unknown key name is still rejected at load time.
+
+```properties
+# "drilling" is held only for the span of the macro; gate a property on it.
+virtual-keys=drilling
+some-mode.macro.example=+g -> #drilling k k ~drilling
+some-mode.hint.visible=true | _{drilling} -> false
+```
+
+A macro can also leave a virtual key pressed past its own end, making it persistent state that
+combos and property values can be gated on. See
+[virtual keys](combo-reference.md#virtual-keys) for reading them in preconditions and for
+driving property mutation.
+
 ### Examples
 
 #### Simple key remapping
@@ -1217,7 +1398,8 @@ The following keyboard layouts are currently exposed and can be referenced in th
 - fr-azerty
 - de-qwertz
 - it-qwerty
-- jp-kana
+- jp-kana-jis
+- jp-kana-ansi
 - pt-qwerty-abnt2
 - ru-jcuken
 - es-qwerty
