@@ -21,12 +21,21 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class WindowsPlatform implements Platform {
 
     private static final Logger logger = LoggerFactory.getLogger(WindowsPlatform.class);
+    private static final int ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000;
+    private static final int THREAD_PRIORITY_HIGHEST = 2;
+    private static final int WM_SETTINGCHANGE = 0x001A;
+    private static final int WM_DISPLAYCHANGE = 0x007E;
+    private static final int WM_DPICHANGED = 0x02E0;
+    private static final int QS_ALLINPUT = 0x04FF;
+    private static final int MWMO_INPUTAVAILABLE = 0x0004;
+    private static final int WAIT_TIMEOUT = 0x00000102;
+    private static final long NO_MOUSE_POSITION = Long.MIN_VALUE;
 
     private final boolean keyRegurgitationEnabled;
     private final boolean ignoreInjectedEvents;
@@ -48,7 +57,7 @@ public class WindowsPlatform implements Platform {
     private final Map<Key, AtomicReference<Double>> currentlyPressedNotEatenKeys = new HashMap<>();
     private WinUser.HHOOK keyboardHook;
     private WinUser.HHOOK mouseHook;
-    private final BlockingQueue<WinDef.POINT> mousePositionQueue = new LinkedBlockingDeque<>();
+    private final AtomicLong latestMousePosition = new AtomicLong(NO_MOUSE_POSITION);
     private WinDef.POINT lastMousePosition;
     private KeyEvent lastKeyEvent;
     /**
@@ -88,10 +97,12 @@ public class WindowsPlatform implements Platform {
         if (!multipleInstancesAllowed && !acquireSingleInstanceMutex())
             throw new IllegalStateException("Another instance is already running");
         setDpiAwareness();
+        configureLatencyPriority();
         // Set timer resolution to 1ms so Thread.sleep(1) actually sleeps ~1ms
         // instead of the default ~15.6ms. The JVM does this internally, but
         // GraalVM native image does not.
         Winmm.INSTANCE.timeBeginPeriod(1);
+        WindowsMouseController.preWarmInputWorkers();
     }
 
     @Override
@@ -115,6 +126,9 @@ public class WindowsPlatform implements Platform {
     @Override
     public void pumpEvents() {
         while (User32.INSTANCE.PeekMessage(msg, null, 0, 0, 1)) {
+            if (msg.message == WM_DISPLAYCHANGE || msg.message == WM_DPICHANGED ||
+                msg.message == WM_SETTINGCHANGE)
+                WindowsScreen.invalidateCache();
             User32.INSTANCE.TranslateMessage(msg);
             User32.INSTANCE.DispatchMessage(msg);
         }
@@ -124,9 +138,9 @@ public class WindowsPlatform implements Platform {
     @Override
     public void sleep() throws InterruptedException {
         pumpEvents();
-        WinDef.POINT mousePosition = null;
-        for (WinDef.POINT p; (p = mousePositionQueue.poll()) != null;)
-            mousePosition = p;
+        long encodedMousePosition = latestMousePosition.getAndSet(NO_MOUSE_POSITION);
+        WinDef.POINT mousePosition = encodedMousePosition == NO_MOUSE_POSITION ? null :
+                decodeMousePosition(encodedMousePosition);
         if (mousePosition == null)
             mousePosition = mouse.tryFindMousePosition();
         if (mousePosition != null &&
@@ -150,13 +164,20 @@ public class WindowsPlatform implements Platform {
         // so this sleep is what their first frame waits on.
         long sleepMillis =
                 overlay.hintTransitionAnimating() || zoomManager.animating() ? 1 : 10;
-        long beforeTime = System.nanoTime();
+        long deadline = System.nanoTime() + sleepMillis * 1_000_000L;
         while (true) {
-            long currentTime = System.nanoTime();
-            if ((currentTime - beforeTime) / 1e6 >= sleepMillis)
-                break;
-            Thread.sleep(1);
             pumpEvents();
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0)
+                break;
+            int remainingMillis = (int) Math.max(1,
+                    (remainingNanos + 999_999L) / 1_000_000L);
+            int waitResult = ExtendedUser32.INSTANCE.MsgWaitForMultipleObjectsEx(
+                    0, null, remainingMillis, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (waitResult == WAIT_TIMEOUT)
+                break;
+            pumpEvents();
+            break;
         }
     }
 
@@ -237,12 +258,14 @@ public class WindowsPlatform implements Platform {
         // https://stackoverflow.com/a/52201983
         Thread mouseHookThread = new Thread(this::mouseHook);
         mouseHookThread.setName("mouse-hook");
+        mouseHookThread.setPriority(Thread.MAX_PRIORITY);
         mouseHookThread.start();
         addConsoleCtrlHandler();
         addJvmShutdownHook();
     }
 
     private void mouseHook() {
+        configureCurrentThreadPriority();
         WinDef.HMODULE hMod = Kernel32.INSTANCE.GetModuleHandle(null);
         mouseHookCallback = WindowsPlatform.this::mouseHookCallback;
         mouseHook = User32.INSTANCE.SetWindowsHookEx(WinUser.WH_MOUSE_LL,
@@ -256,6 +279,22 @@ public class WindowsPlatform implements Platform {
             User32.INSTANCE.TranslateMessage(msg);
             User32.INSTANCE.DispatchMessage(msg);
         }
+    }
+
+    private static void configureLatencyPriority() {
+        Thread.currentThread().setPriority(Thread.MAX_PRIORITY);
+        if (!ExtendedKernel32.INSTANCE.SetPriorityClass(
+                ExtendedKernel32.INSTANCE.GetCurrentProcess(),
+                ABOVE_NORMAL_PRIORITY_CLASS))
+            logger.warn("Unable to raise Mousemaster process priority");
+        configureCurrentThreadPriority();
+    }
+
+    private static void configureCurrentThreadPriority() {
+        if (!ExtendedKernel32.INSTANCE.SetThreadPriority(
+                ExtendedKernel32.INSTANCE.GetCurrentThread(),
+                THREAD_PRIORITY_HIGHEST))
+            logger.warn("Unable to raise Mousemaster input thread priority");
     }
 
     private void addJvmShutdownHook() {
@@ -788,7 +827,8 @@ public class WindowsPlatform implements Platform {
                                              WinUser.MSLLHOOKSTRUCT info) {
         if (nCode >= 0) {
             WinDef.POINT mousePosition = info.pt;
-            mousePositionQueue.add(mousePosition);
+            latestMousePosition.set(encodeMousePosition(mousePosition.x,
+                    mousePosition.y));
             if ((info.flags & ExtendedUser32.LLMHF_INJECTED) ==
                 ExtendedUser32.LLMHF_INJECTED) {
                 // SendInput from another app (or from mousemaster).
@@ -811,7 +851,17 @@ public class WindowsPlatform implements Platform {
     }
 
     public void mousePositionSet(WinDef.POINT mousePosition) {
-        mousePositionQueue.add(mousePosition);
+        latestMousePosition.set(encodeMousePosition(mousePosition.x,
+                mousePosition.y));
+    }
+
+    private static long encodeMousePosition(int x, int y) {
+        return ((long) x << 32) | (y & 0xFFFF_FFFFL);
+    }
+
+    private static WinDef.POINT decodeMousePosition(long encodedPosition) {
+        return new WinDef.POINT((int) (encodedPosition >> 32),
+                (int) encodedPosition);
     }
 
     @Override

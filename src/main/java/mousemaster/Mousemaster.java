@@ -12,7 +12,6 @@ import java.util.*;
 public class Mousemaster {
 
     private static final Logger logger = LoggerFactory.getLogger(Mousemaster.class);
-
     private final Path configurationPath;
     private final Platform platform;
     private final WatchService watchService;
@@ -51,68 +50,86 @@ public class Mousemaster {
             long deltaNanos = iterationBeginTime - previousIterationBeginTime;
             previousIterationBeginTime = iterationBeginTime;
             double delta = deltaNanos / 1e9d;
-            long timeBeforeOp = iterationBeginTime;
+            boolean traceEnabled = logger.isTraceEnabled();
+            long timeBeforeOp = traceEnabled ? iterationBeginTime : 0;
             long pumpEventsNanos = 0;
             updateConfiguration();
-            long timeAfterOp = System.nanoTime();
-            long updateConfigurationDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            long timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long updateConfigurationDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             updateActiveKeyboardLayout(delta);
-            timeAfterOp = System.nanoTime();
-            long updateActiveKeyboardLayoutDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long updateActiveKeyboardLayoutDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             QtManager.processEvents();
             TargetPracticeApplication.updateFromMousemaster();
-            timeAfterOp = System.nanoTime();
-            long qtDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long qtDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             timeBeforeOp = timeAfterOp;
             platform.update(delta);
-            timeAfterOp = System.nanoTime();
-            long platformDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long platformDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             modeController.update(delta);
-            timeAfterOp = System.nanoTime();
-            long modeControllerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long modeControllerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             mouseManager.update(delta);
-            timeAfterOp = System.nanoTime();
-            long mouseControllerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long mouseControllerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             keyboardManager.update(delta);
-            timeAfterOp = System.nanoTime();
-            long keyboardManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long keyboardManagerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             indicatorManager.update(delta);
-            timeAfterOp = System.nanoTime();
-            long indicatorManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long indicatorManagerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             zoomManager.update(delta);
-            timeAfterOp = System.nanoTime();
-            long zoomManagerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long zoomManagerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
             platform.pumpEvents();
-            timeBeforeOp = System.nanoTime();
-            pumpEventsNanos += timeBeforeOp - timeAfterOp;
+            timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
+            if (traceEnabled)
+                pumpEventsNanos += timeBeforeOp - timeAfterOp;
             macroPlayer.update(delta);
-            timeAfterOp = System.nanoTime();
-            long macroPlayerDuration = (long) ((timeAfterOp - timeBeforeOp) / 1e6);
-            long iterationEndTime = System.nanoTime();
-            long iterationDuration =
-                    (long) ((iterationEndTime - iterationBeginTime) / 1e6);
-            if (iterationDuration > 10L && logger.isTraceEnabled()) {
+            timeAfterOp = traceEnabled ? System.nanoTime() : 0;
+            long macroPlayerDuration = traceEnabled ?
+                    (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
+            long iterationDuration = traceEnabled ?
+                    (long) ((System.nanoTime() - iterationBeginTime) / 1e6) : 0;
+            if (traceEnabled && iterationDuration > 10L) {
                 logger.trace("Long iteration duration: " + iterationDuration + "ms, " +
                              "updateConfigurationDuration = " + updateConfigurationDuration + "ms, " +
                              "updateActiveKeyboardLayoutDuration = " + updateActiveKeyboardLayoutDuration + "ms, " +

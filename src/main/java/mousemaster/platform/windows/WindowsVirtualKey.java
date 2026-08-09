@@ -414,6 +414,10 @@ public enum WindowsVirtualKey {
     }
 
     private static int lastFailedGetKeyboardLayoutThreadId = -1;
+    private static long cachedForegroundWindow;
+    private static int cachedForegroundWindowThread;
+    private static long cachedForegroundKeyboardLayout;
+    private static KeyboardLayout cachedForegroundKeyboardLayoutDescription;
 
     private static WinDef.HKL foregroundWindowHkl() {
         WinDef.HWND hwnd = User32.INSTANCE.GetForegroundWindow();
@@ -422,7 +426,19 @@ public enum WindowsVirtualKey {
             logger.trace("GetForegroundWindow failed");
         }
         else {
-            int thread = User32.INSTANCE.GetWindowThreadProcessId(hwnd, null);
+            long foregroundWindow = Pointer.nativeValue(hwnd.getPointer());
+            int thread;
+            if (foregroundWindow == cachedForegroundWindow &&
+                cachedForegroundWindowThread != 0) {
+                thread = cachedForegroundWindowThread;
+            }
+            else {
+                thread = User32.INSTANCE.GetWindowThreadProcessId(hwnd, null);
+                if (thread != 0) {
+                    cachedForegroundWindow = foregroundWindow;
+                    cachedForegroundWindowThread = thread;
+                }
+            }
             if (thread == 0) {
                 logger.error("GetWindowThreadProcessId failed: " + Integer.toHexString(
                         Native.getLastError()));
@@ -430,6 +446,8 @@ public enum WindowsVirtualKey {
             else {
                 WinDef.HKL hkl = User32.INSTANCE.GetKeyboardLayout(thread);
                 if (hkl == null) {
+                    cachedForegroundWindow = 0;
+                    cachedForegroundWindowThread = 0;
                     if (lastFailedGetKeyboardLayoutThreadId != thread) {
                         // GetKeyboardLayout does not set the last error value.
                         logger.error("GetKeyboardLayout failed");
@@ -449,15 +467,21 @@ public enum WindowsVirtualKey {
     private static KeyboardLayout foregroundWindowKeyboardLayout() {
         WinDef.HKL hkl = foregroundWindowHkl();
         if (hkl != null) {
+            long keyboardLayoutHandle = Pointer.nativeValue(hkl.getPointer());
+            if (keyboardLayoutHandle == cachedForegroundKeyboardLayout &&
+                cachedForegroundKeyboardLayoutDescription != null)
+                return cachedForegroundKeyboardLayoutDescription;
             // The mousemaster.exe command line window does not handle the WM_INPUTLANGCHANGE message.
             // Therefore, when the user changes the layout, the command line window keeps the old layout.
             // We call ActivateKeyboardLayout to change the layout of the command line window.
             ExtendedUser32.INSTANCE.ActivateKeyboardLayout(hkl, 0);
             int languageIdentifier = hkl.getLanguageIdentifier();
-            KeyboardLayout keyboardLayout = KeyboardLayout.keyboardLayout(
+            KeyboardLayout keyboardLayoutDescription = KeyboardLayout.keyboardLayout(
                     String.format("%08X", languageIdentifier), keyboardType());
-//            logger.debug("Found active window keyboard layout: " + keyboardLayout);
-            return keyboardLayout;
+//            logger.debug("Found active window keyboard layout: " + keyboardLayoutDescription);
+            cachedForegroundKeyboardLayout = keyboardLayoutHandle;
+            cachedForegroundKeyboardLayoutDescription = keyboardLayoutDescription;
+            return cachedForegroundKeyboardLayoutDescription;
         }
         return null;
     }
