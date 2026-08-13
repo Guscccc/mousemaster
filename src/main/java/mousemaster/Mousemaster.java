@@ -88,7 +88,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            modeController.update(delta);
+            platform.runInputStateUpdate(() -> modeController.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long modeControllerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -96,7 +96,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            mouseManager.update(delta);
+            platform.runInputStateUpdate(() -> mouseManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long mouseControllerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -104,7 +104,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            keyboardManager.update(delta);
+            platform.runInputStateUpdate(() -> keyboardManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long keyboardManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -112,7 +112,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            indicatorManager.update(delta);
+            platform.runInputStateUpdate(() -> indicatorManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long indicatorManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -120,7 +120,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            zoomManager.update(delta);
+            platform.runInputStateUpdate(() -> zoomManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long zoomManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -128,8 +128,10 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            macroPlayer.update(delta);
-            runtimeMacroManager.update(delta, platform::replayRuntimeMacroInput);
+            platform.runInputStateUpdate(() -> {
+                macroPlayer.update(delta);
+                runtimeMacroManager.update(delta, platform::replayRuntimeMacroInput);
+            });
             runtimeMacroManager.flushPersistence();
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long macroPlayerDuration = traceEnabled ?
@@ -233,6 +235,10 @@ public class Mousemaster {
         logger.info((reload ? "Reloaded" : "Loaded") + " configuration " +
                     (readFile ? "file " + configurationPath + " " : "") +
                     "with active keyboard layout " + activeKeyboardLayout);
+        platform.runInputStateUpdate(this::applyConfiguration);
+    }
+
+    private void applyConfiguration() {
         ScreenManager screenManager = new ScreenManager(platform.screens());
         mouseManager = new MouseManager(screenManager, platform.mouse());
         MouseState mouseState = new MouseState(mouseManager);
@@ -243,6 +249,7 @@ public class Mousemaster {
                         platform.uiAutomation(), platform.activeAppFinder());
         commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
                 runtimeMacroManager);
+        commandRunner.setInputStateUpdater(platform::runInputStateUpdate);
         Set<Key> unpressedComboPreconditionKeys = new HashSet<>();
         Set<Key> pressedComboPreconditionKeys = new HashSet<>();
         for (Mode mode : configuration.modeMap().modes()) {

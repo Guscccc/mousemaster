@@ -18,6 +18,8 @@ public interface ExtendedKernel32 extends StdCallLibrary {
 
     WinNT.HANDLE GetCurrentThread();
 
+    int GetCurrentThreadId();
+
     boolean SetThreadPriority(WinNT.HANDLE thread, int priority);
 
     void GetStartupInfoW(WinBase.STARTUPINFO startupinfo);

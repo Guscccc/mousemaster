@@ -15,23 +15,23 @@ public class WindowsClock implements Clock {
         systemStartTime = now.minusMillis(uptimeMillis);
     }
 
-    private long lastKeyboardHookEventRelativeTimeMillis;
-    private boolean inKeyboardHookEvent;
+    private final ThreadLocal<Long> keyboardHookEventRelativeTimeMillis =
+            new ThreadLocal<>();
 
     @Override
     public Instant now() {
-        if (inKeyboardHookEvent)
-            return systemStartTime.plusMillis(lastKeyboardHookEventRelativeTimeMillis);
+        Long hookEventTime = keyboardHookEventRelativeTimeMillis.get();
+        if (hookEventTime != null)
+            return systemStartTime.plusMillis(hookEventTime);
         return systemStartTime.plusMillis(ExtendedKernel32.INSTANCE.GetTickCount64());
     }
 
     public void setLastKeyboardHookEventRelativeTimeMillis(long lastKeyboardHookEventRelativeTimeMillis) {
-        this.lastKeyboardHookEventRelativeTimeMillis = lastKeyboardHookEventRelativeTimeMillis;
-        inKeyboardHookEvent = true;
+        keyboardHookEventRelativeTimeMillis.set(lastKeyboardHookEventRelativeTimeMillis);
     }
 
     public void keyboardHookEventHandled() {
-        inKeyboardHookEvent = false;
+        keyboardHookEventRelativeTimeMillis.remove();
     }
 
 }

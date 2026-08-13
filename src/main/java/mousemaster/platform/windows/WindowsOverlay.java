@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 public class WindowsOverlay implements Overlay {
 
@@ -20,7 +21,8 @@ public class WindowsOverlay implements Overlay {
     private static final Duration ZOOM_FRAME_INTERVAL = Duration.ofMillis(16);
 
     private final WindowsMouseController mouse;
-    private boolean waitForZoom;
+    private final BooleanSupplier onUiThread;
+    private volatile boolean waitForZoom;
     private IndicatorRenderer indicatorRenderer;
     private WinDef.HWND indicatorHwnd;
     private boolean indicatorIsCursor;
@@ -40,10 +42,19 @@ public class WindowsOverlay implements Overlay {
     private long nextZoomFrameNanos;
     private Runnable messagePump;
 
-    public WindowsOverlay(WindowsMouseController mouse) {
+    public WindowsOverlay(WindowsMouseController mouse,
+                          BooleanSupplier onUiThread) {
         this.mouse = mouse;
+        this.onUiThread = onUiThread;
         hintMeshRenderer = new HintMeshRenderer(this::createStyledHintMeshWindow,
                 this::hintMeshEndAnimationEndedCallback);
+    }
+
+    private boolean deferToUiThread(Runnable action) {
+        if (onUiThread.getAsBoolean())
+            return false;
+        QtManager.runLater(action);
+        return true;
     }
 
     @Override
@@ -127,6 +138,8 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void flushCache() {
+        if (deferToUiThread(this::flushCache))
+            return;
         hintMeshRenderer.flushCache();
     }
 
@@ -281,6 +294,8 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void preWarmFontsAndWindows(Set<HintMeshConfiguration> hintMeshConfigurations) {
+        if (deferToUiThread(() -> preWarmFontsAndWindows(hintMeshConfigurations)))
+            return;
         QtHintFont.preWarm(hintMeshConfigurations);
         hintMeshRenderer.preWarmHintMeshWindows(WindowsScreen.findScreens());
         updateCaptureExclusions();
@@ -348,6 +363,10 @@ public class WindowsOverlay implements Overlay {
                                     Duration fadeAnimationDuration,
                                     boolean allowFade,
                                     boolean renderAsCursor, boolean includeCursorGlyph) {
+        if (deferToUiThread(() -> setIndicator(indicator, fadeAnimationEnabled,
+                fadeAnimationDuration, allowFade, renderAsCursor,
+                includeCursorGlyph)))
+            return;
         Objects.requireNonNull(indicator);
         if (!renderAsCursor && !indicatorIsCursor && indicatorRenderer != null &&
             indicatorRenderer.showing() &&
@@ -399,6 +418,9 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void setZoom(Zoom zoom) {
+        Zoom requestedZoom = zoom;
+        if (deferToUiThread(() -> setZoom(requestedZoom)))
+            return;
         if (currentZoom != null && currentZoom.equals(zoom))
             return;
         if (zoomHwnd == null) {
@@ -462,6 +484,8 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void hideIndicator(boolean allowFade) {
+        if (deferToUiThread(() -> hideIndicator(allowFade)))
+            return;
         if (indicatorIsCursor) {
             mouse.showCursor();
             indicatorIsCursor = false;
@@ -474,6 +498,8 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void setGrid(Grid grid) {
+        if (deferToUiThread(() -> setGrid(grid)))
+            return;
         Objects.requireNonNull(grid);
         boolean firstCreation = gridHwnd == null;
         if (firstCreation) {
@@ -497,6 +523,8 @@ public class WindowsOverlay implements Overlay {
      */
     @Override
     public void animateHintMatch(Hint hint) {
+        if (deferToUiThread(() -> animateHintMatch(hint)))
+            return;
         hintMeshRenderer.animateHintMatch(hint, WindowsScreen.findScreens());
     }
 
@@ -507,17 +535,23 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void preWarmHintMesh(HintMesh hintMesh, Zoom zoom) {
+        if (deferToUiThread(() -> preWarmHintMesh(hintMesh, zoom)))
+            return;
         hintMeshRenderer.preWarmHintMesh(hintMesh, zoom, WindowsScreen.findScreens());
     }
 
     @Override
     public void setHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch) {
+        if (deferToUiThread(() -> setHintMesh(hintMesh, zoom, hintMatch)))
+            return;
         showHintMesh(hintMesh, zoom, hintMatch, true);
     }
 
     /** The mesh was concealed while the zoom moved, so putting it back is not it appearing. */
     @Override
     public void restoreHintMesh(HintMesh hintMesh, Zoom zoom) {
+        if (deferToUiThread(() -> restoreHintMesh(hintMesh, zoom)))
+            return;
         showHintMesh(hintMesh, zoom, false, false);
     }
 
@@ -535,12 +569,16 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void hideGrid() {
+        if (deferToUiThread(this::hideGrid))
+            return;
         if (gridRenderer != null)
             gridRenderer.hide();
     }
 
     @Override
     public void hideHintMesh() {
+        if (deferToUiThread(this::hideHintMesh))
+            return;
         hintMeshRenderer.hideHintMesh();
     }
 

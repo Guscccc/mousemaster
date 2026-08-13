@@ -3,6 +3,8 @@ package mousemaster;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.function.Consumer;
+
 import static mousemaster.Command.*;
 
 public class CommandRunner {
@@ -15,6 +17,7 @@ public class CommandRunner {
     private final HintManager hintManager;
     private final RuntimeMacroManager runtimeMacroManager;
     private MacroPlayer macroPlayer;
+    private Consumer<Runnable> inputStateUpdater = Runnable::run;
 
     public CommandRunner(MouseManager mouseManager, GridManager gridManager,
                          HintManager hintManager,
@@ -31,6 +34,10 @@ public class CommandRunner {
 
     public void setMacroPlayer(MacroPlayer macroPlayer) {
         this.macroPlayer = macroPlayer;
+    }
+
+    public void setInputStateUpdater(Consumer<Runnable> inputStateUpdater) {
+        this.inputStateUpdater = inputStateUpdater;
     }
 
     public boolean runningAtomicCommand() {
@@ -154,7 +161,8 @@ public class CommandRunner {
             if (modeController.hasMode(Mode.TARGET_PRACTICE_MODE_NAME)) {
                 try {
                     DiagnosticLogger.log("Switching to " + Mode.TARGET_PRACTICE_MODE_NAME);
-                    modeController.switchMode(Mode.TARGET_PRACTICE_MODE_NAME);
+                    inputStateUpdater.accept(() -> modeController.switchMode(
+                            Mode.TARGET_PRACTICE_MODE_NAME));
                     DiagnosticLogger.log("Switched to " + Mode.TARGET_PRACTICE_MODE_NAME);
                 } catch (RuntimeException e) {
                     logger.error("Unable to switch to " +

@@ -15,6 +15,10 @@ public interface Platform extends ModeListener {
 
     default void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {}
 
+    default void runInputStateUpdate(Runnable update) {
+        update.run();
+    }
+
     void update(double delta);
 
     void pumpEvents();

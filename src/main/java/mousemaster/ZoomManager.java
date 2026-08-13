@@ -10,7 +10,7 @@ public class ZoomManager implements ModeListener, MousePositionListener {
     private Mode currentMode;
     private int mouseX, mouseY;
 
-    private boolean animating;
+    private volatile boolean animating;
     private boolean endIsNoZoom;
     private double animationDuration;
     private double beginPercent;

@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -35,14 +36,22 @@ public class WindowsPlatform implements Platform {
     private static final int QS_ALLINPUT = 0x04FF;
     private static final int MWMO_INPUTAVAILABLE = 0x0004;
     private static final int WAIT_TIMEOUT = 0x00000102;
+    private static final int WM_RUN_INPUT_STATE_UPDATE = 0x8000 + 0x4D;
     private static final long NO_MOUSE_POSITION = Long.MIN_VALUE;
+    private static final long SLOW_KEYBOARD_HOOK_NANOS = 50_000_000L;
 
     private final boolean keyRegurgitationEnabled;
     private final boolean ignoreInjectedEvents;
+    private final Thread uiThread = Thread.currentThread();
     private final WindowsKeyboardController keyboard = new WindowsKeyboardController();
     private final WindowsMouseController mouse = new WindowsMouseController(this::mousePositionSet);
     private final Screens screens = new WindowsScreens();
-    private final WindowsOverlay overlay = new WindowsOverlay(mouse);
+    private Thread keyboardHookThread;
+    private final ThreadLocal<Boolean> updatingInputState =
+            ThreadLocal.withInitial(() -> false);
+    private final WindowsOverlay overlay =
+            new WindowsOverlay(mouse, () -> Thread.currentThread().equals(uiThread) &&
+                    !updatingInputState.get());
     private final UiAutomation uiAutomation = new WindowsUiAutomation();
     private final ActiveAppFinder activeAppFinder = new WindowsActiveAppFinder();
     private final Console console = new WindowsConsole();
@@ -58,9 +67,11 @@ public class WindowsPlatform implements Platform {
     private final Map<Key, AtomicReference<Double>> currentlyPressedNotEatenKeys = new HashMap<>();
     private WinUser.HHOOK keyboardHook;
     private WinUser.HHOOK mouseHook;
+    private volatile int keyboardHookThreadId;
+    private final Queue<FutureTask<Void>> inputStateUpdates =
+            new ConcurrentLinkedQueue<>();
     private final AtomicLong latestMousePosition = new AtomicLong(NO_MOUSE_POSITION);
     private WinDef.POINT lastMousePosition;
-    private KeyEvent lastKeyEvent;
     /**
      * Keep a reference of the Windows callback.
      * Without these references, they seem to be garbage collected and are not called
@@ -70,6 +81,7 @@ public class WindowsPlatform implements Platform {
     private WinUser.LowLevelKeyboardProc keyboardHookCallback;
     private WinNT.HANDLE singleInstanceMutex;
     private final WinUser.MSG msg = new WinUser.MSG();
+    private final Object lifecycleLock = new Object();
     private double enforceWindowsTopmostTimer;
     private boolean mustEatNextReleaseOfRightalt;
     private boolean altgrLeftctrlPressEaten;
@@ -112,8 +124,10 @@ public class WindowsPlatform implements Platform {
             killProcess(0);
         killProcessIfConsoleIsGone(delta);
         overlay.setWaitForZoomBeforeRepainting(false);
-        keyboard.update(delta);
-        sanityCheckCurrentlyPressedKeys(delta);
+        runInputStateUpdate(() -> {
+            keyboard.update(delta);
+            sanityCheckCurrentlyPressedKeys(delta);
+        });
         enforceWindowsTopmostTimer -= delta;
         // Every 200ms, but not during an animation: SetWindowPos would cost it a frame.
         if (enforceWindowsTopmostTimer < 0 && !overlay.hintTransitionAnimating() &&
@@ -122,6 +136,56 @@ public class WindowsPlatform implements Platform {
             overlay.setTopmost();
         }
         overlay.update(delta);
+    }
+
+    @Override
+    public void runInputStateUpdate(Runnable update) {
+        if (keyboardHookThread == null ||
+            Thread.currentThread().equals(keyboardHookThread)) {
+            runInputStateUpdateDirect(update);
+            return;
+        }
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            runInputStateUpdateDirect(update);
+            return null;
+        });
+        inputStateUpdates.add(task);
+        if (ExtendedUser32.INSTANCE.PostThreadMessage(keyboardHookThreadId,
+                WM_RUN_INPUT_STATE_UPDATE, new WinDef.WPARAM(),
+                new WinDef.LPARAM()) == 0) {
+            inputStateUpdates.remove(task);
+            throw new IllegalStateException("Unable to post input state update " +
+                                            Native.getLastError());
+        }
+        try {
+            task.get();
+        }
+        catch (CancellationException e) {
+            if (!shutdown)
+                throw new IllegalStateException("Input state update was cancelled", e);
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted waiting for input state update", e);
+        }
+        catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException runtimeException)
+                throw runtimeException;
+            if (e.getCause() instanceof Error error)
+                throw error;
+            throw new IllegalStateException("Input state update failed", e.getCause());
+        }
+    }
+
+    private void runInputStateUpdateDirect(Runnable update) {
+        boolean alreadyUpdating = updatingInputState.get();
+        updatingInputState.set(true);
+        try {
+            update.run();
+        }
+        finally {
+            updatingInputState.set(alreadyUpdating);
+        }
     }
 
     @Override
@@ -149,10 +213,11 @@ public class WindowsPlatform implements Platform {
              mousePosition.y != lastMousePosition.y)) {
             lastMousePosition = mousePosition;
             overlay.mouseMoved(mousePosition);
-            for (MousePositionListener listener : mousePositionListeners) {
-                // ZoomListener can take up to 30ms.
-                listener.mouseMoved(mousePosition.x, mousePosition.y);
-            }
+            WinDef.POINT listenerPosition = mousePosition;
+            runInputStateUpdate(() -> {
+                for (MousePositionListener listener : mousePositionListeners)
+                    listener.mouseMoved(listenerPosition.x, listenerPosition.y);
+            });
         }
         else if (lastMousePosition != null) {
             // Mouse position hasn't changed, but the cursor shape may have changed
@@ -246,14 +311,7 @@ public class WindowsPlatform implements Platform {
     }
 
     private void installHooks() {
-        WinDef.HMODULE hMod = Kernel32.INSTANCE.GetModuleHandle(null);
-        keyboardHookCallback = WindowsPlatform.this::keyboardHookCallback;
-        keyboardHook = User32.INSTANCE.SetWindowsHookEx(WinUser.WH_KEYBOARD_LL,
-                keyboardHookCallback, hMod, 0);
-        if (keyboardHook == null)
-            throw new IllegalStateException(
-                    "Unable to install keyboard hook " + Native.getLastError());
-        logger.trace("Installed keyboard hook successfully");
+        installKeyboardHook();
         // Run mouse hook in a separate thread to avoid lags:
         // https://www.linkedin.com/pulse/windows-mouse-hook-lagging-simone-galleni
         // https://stackoverflow.com/a/52201983
@@ -263,6 +321,58 @@ public class WindowsPlatform implements Platform {
         mouseHookThread.start();
         addConsoleCtrlHandler();
         addJvmShutdownHook();
+    }
+
+    private void installKeyboardHook() {
+        CountDownLatch installed = new CountDownLatch(1);
+        AtomicReference<RuntimeException> installFailure = new AtomicReference<>();
+        keyboardHookThread = new Thread(() -> {
+            try {
+                configureCurrentThreadPriority();
+                keyboardHookThreadId = ExtendedKernel32.INSTANCE.GetCurrentThreadId();
+                // Force creation of this thread's message queue before the main thread
+                // is allowed to call PostThreadMessage.
+                User32.INSTANCE.PeekMessage(new WinUser.MSG(), null, 0, 0, 0);
+                WinDef.HMODULE hMod = Kernel32.INSTANCE.GetModuleHandle(null);
+                keyboardHookCallback = WindowsPlatform.this::keyboardHookCallback;
+                keyboardHook = User32.INSTANCE.SetWindowsHookEx(WinUser.WH_KEYBOARD_LL,
+                        keyboardHookCallback, hMod, 0);
+                if (keyboardHook == null)
+                    throw new IllegalStateException(
+                            "Unable to install keyboard hook " + Native.getLastError());
+                logger.trace("Installed keyboard hook successfully");
+            }
+            catch (RuntimeException e) {
+                installFailure.set(e);
+                return;
+            }
+            finally {
+                installed.countDown();
+            }
+            WinUser.MSG hookMessage = new WinUser.MSG();
+            while (User32.INSTANCE.GetMessage(hookMessage, null, 0, 0) > 0) {
+                if (hookMessage.message == WM_RUN_INPUT_STATE_UPDATE) {
+                    for (FutureTask<Void> task;
+                         (task = inputStateUpdates.poll()) != null;)
+                        task.run();
+                    continue;
+                }
+                User32.INSTANCE.TranslateMessage(hookMessage);
+                User32.INSTANCE.DispatchMessage(hookMessage);
+            }
+        }, "keyboard-hook");
+        keyboardHookThread.setPriority(Thread.MAX_PRIORITY);
+        keyboardHookThread.start();
+        try {
+            if (!installed.await(5, TimeUnit.SECONDS))
+                throw new IllegalStateException("Timed out installing keyboard hook");
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while installing keyboard hook", e);
+        }
+        if (installFailure.get() != null)
+            throw installFailure.get();
     }
 
     private void mouseHook() {
@@ -289,35 +399,37 @@ public class WindowsPlatform implements Platform {
 
     @Override
     public void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {
-        switch (input) {
-            case RuntimeMacroManager.KeyInput(Key key, boolean press) -> {
-                KeyEvent event = press ? new PressKeyEvent(clock.now(), key) :
-                        new ReleaseKeyEvent(clock.now(), key);
-                if (!processKeyEvent(event, 0, false))
-                    keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(key, press,
-                            MacroMoveDestination.OS)), false);
-            }
-            case RuntimeMacroManager.MouseButtonInput(RuntimeMacroManager.MouseButton button,
-                                                       boolean press) -> {
-                switch (button) {
-                    case LEFT -> {
-                        if (press) mouse.pressLeft(); else mouse.releaseLeft();
-                    }
-                    case MIDDLE -> {
-                        if (press) mouse.pressMiddle(); else mouse.releaseMiddle();
-                    }
-                    case RIGHT -> {
-                        if (press) mouse.pressRight(); else mouse.releaseRight();
+        runInputStateUpdate(() -> {
+            switch (input) {
+                case RuntimeMacroManager.KeyInput(Key key, boolean press) -> {
+                    KeyEvent event = press ? new PressKeyEvent(clock.now(), key) :
+                            new ReleaseKeyEvent(clock.now(), key);
+                    if (!processKeyEvent(event, 0, false))
+                        keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(key, press,
+                                MacroMoveDestination.OS)), false);
+                }
+                case RuntimeMacroManager.MouseButtonInput(
+                        RuntimeMacroManager.MouseButton button, boolean press) -> {
+                    switch (button) {
+                        case LEFT -> {
+                            if (press) mouse.pressLeft(); else mouse.releaseLeft();
+                        }
+                        case MIDDLE -> {
+                            if (press) mouse.pressMiddle(); else mouse.releaseMiddle();
+                        }
+                        case RIGHT -> {
+                            if (press) mouse.pressRight(); else mouse.releaseRight();
+                        }
                     }
                 }
+                case RuntimeMacroManager.MouseWheelInput(boolean horizontal, int delta) -> {
+                    if (horizontal)
+                        mouse.wheelHorizontallyBy(delta > 0, Math.abs(delta));
+                    else
+                        mouse.wheelVerticallyBy(delta < 0, Math.abs(delta));
+                }
             }
-            case RuntimeMacroManager.MouseWheelInput(boolean horizontal, int delta) -> {
-                if (horizontal)
-                    mouse.wheelHorizontallyBy(delta > 0, Math.abs(delta));
-                else
-                    mouse.wheelVerticallyBy(delta < 0, Math.abs(delta));
-            }
-        }
+        });
     }
 
     private static void configureLatencyPriority() {
@@ -391,7 +503,7 @@ public class WindowsPlatform implements Platform {
         killProcess(0);
     }
 
-    private static boolean shutdown = false;
+    private static volatile boolean shutdown = false;
 
     @Override
     public void killProcess(int exitCode) {
@@ -401,13 +513,17 @@ public class WindowsPlatform implements Platform {
 
     @Override
     public void shutdown() {
-        if (shutdown)
-            return;
-        shutdown = true;
+        synchronized (lifecycleLock) {
+            if (shutdown)
+                return;
+            shutdown = true;
+        }
         mouse.showCursor(); // Just in case we are shutting down while cursor is hidden.
         boolean keyboardHookUnhooked =
                 User32.INSTANCE.UnhookWindowsHookEx(keyboardHook);
         boolean mouseHookUnhooked = User32.INSTANCE.UnhookWindowsHookEx(mouseHook);
+        for (FutureTask<Void> task; (task = inputStateUpdates.poll()) != null;)
+            task.cancel(false);
         logger.info(
                 "Uninstalled Keyboard and mouse hooks " +
                 (keyboardHookUnhooked && mouseHookUnhooked ? "successfully" : "unsuccessfully"));
@@ -558,9 +674,27 @@ public class WindowsPlatform implements Platform {
 
     private WinDef.LRESULT keyboardHookCallback(int nCode, WinDef.WPARAM wParam,
                                                 WinUser.KBDLLHOOKSTRUCT info) {
+        long callbackStartNanos = System.nanoTime();
         clock.setLastKeyboardHookEventRelativeTimeMillis(info.time);
+        boolean alreadyUpdating = updatingInputState.get();
+        updatingInputState.set(true);
         try {
-            if (nCode >= 0) {
+            return keyboardHookCallbackLocked(nCode, wParam, info);
+        }
+        finally {
+            updatingInputState.set(alreadyUpdating);
+            clock.keyboardHookEventHandled();
+            long durationNanos = System.nanoTime() - callbackStartNanos;
+            if (durationNanos >= SLOW_KEYBOARD_HOOK_NANOS)
+                logger.warn("Keyboard hook callback took " +
+                            durationNanos / 1_000_000 + "ms");
+        }
+    }
+
+    private WinDef.LRESULT keyboardHookCallbackLocked(int nCode,
+                                                       WinDef.WPARAM wParam,
+                                                       WinUser.KBDLLHOOKSTRUCT info) {
+        if (nCode >= 0) {
                 if (inKeyboardHookCallback) {
                     // Reentrant call: typically injected keys from regurgitation
                     // (SendInput triggers the hook synchronously).
@@ -706,12 +840,8 @@ public class WindowsPlatform implements Platform {
                 finally {
                     inKeyboardHookCallback = false;
                 }
-            }
-            return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
         }
-        finally {
-            clock.keyboardHookEventHandled();
-        }
+        return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
     }
 
     private static String wParamString(WinDef.WPARAM wParam) {
@@ -801,11 +931,6 @@ public class WindowsPlatform implements Platform {
             if (altgrLeftctrl)
                 keysPressedInHook.add(Key.leftctrl);
         }
-        if (lastKeyEvent != null && lastKeyEvent.equals(keyEvent)) {
-            logger.debug("Key event ignored because it is equal to the last event: " + keyEvent);
-            lastKeyEvent = keyEvent;
-            return false;
-        }
         boolean eventMustBeEaten = keyEvent(keyEvent, infoFlags);
         if (!release && altgrLeftctrl) {
             altgrLeftctrlPressEaten = eventMustBeEaten;
@@ -837,8 +962,6 @@ public class WindowsPlatform implements Platform {
             mustEatNextReleaseOfRightalt = false;
             altgrRightaltPressEaten = false;
         }
-        if (!eventMustBeEaten)
-            lastKeyEvent = keyEvent;
         return eventMustBeEaten;
     }
 
@@ -886,11 +1009,13 @@ public class WindowsPlatform implements Platform {
                     // This is racy, but regurgitating from the event loop (where
                     // mousePositionQueue is consumed) is too late and a shift click
                     // cannot be done if shift is the key being eaten.
-                    if (keyboardManager.pressingKeys()) {
-                        logger.info(
-                                "Regurgitating pressed keys because physical mouse buttons are being used");
-                        keyboardManager.regurgitatePressedKeys();
-                    }
+                    runInputStateUpdate(() -> {
+                        if (keyboardManager.pressingKeys()) {
+                            logger.info(
+                                    "Regurgitating pressed keys because physical mouse buttons are being used");
+                            keyboardManager.regurgitatePressedKeys();
+                        }
+                    });
                 }
             }
         }
