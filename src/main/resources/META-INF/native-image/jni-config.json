@@ -824,6 +824,10 @@
   "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setIndicatorOutlinePadding","parameterTypes":["int"] }, {"name":"setLabel","parameterTypes":["java.lang.String","io.qt.gui.QFont","double","io.qt.gui.QColor","int","io.qt.gui.QColor","int"] }, {"name":"setLabelFontScale","parameterTypes":["double"] }]
 },
 {
+  "name":"mousemaster.renderer.IndicatorRenderer$IndicatorStatusWidget",
+  "methods":[{"name":"clearStatus","parameterTypes":[] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }, {"name":"setStatus","parameterTypes":["java.lang.String","java.lang.String"] }]
+},
+{
   "name":"mousemaster.renderer.IndicatorRenderer$IndicatorShadowEffect",
   "methods":[{"name":"draw","parameterTypes":["io.qt.gui.QPainter"] }, {"name":"setColors","parameterTypes":["io.qt.gui.QColor","io.qt.gui.QColor","io.qt.gui.QColor"] }]
 },

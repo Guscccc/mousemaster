@@ -11,6 +11,10 @@ import java.util.List;
 
 public interface Platform extends ModeListener {
 
+    default void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {}
+
+    default void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {}
+
     void update(double delta);
 
     void pumpEvents();

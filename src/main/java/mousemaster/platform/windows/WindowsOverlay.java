@@ -373,6 +373,7 @@ public class WindowsOverlay implements Overlay {
             if (image == null)
                 return;
             mouse.setIndicatorCursor(image.argb(), image.width(), image.height(),
+                    image.indicatorCenterX(), image.indicatorCenterY(),
                     includeCursorGlyph);
             indicatorIsCursor = true;
             currentCursorIndicator = indicator;
@@ -558,6 +559,7 @@ public class WindowsOverlay implements Overlay {
                         indicatorRenderer.renderCursorImage(currentCursorIndicator, scale);
                 if (image != null) {
                     mouse.setIndicatorCursor(image.argb(), image.width(), image.height(),
+                            image.indicatorCenterX(), image.indicatorCenterY(),
                             currentCursorIncludeGlyph);
                     currentCursorScale = scale;
                 }

@@ -4,6 +4,7 @@ import mousemaster.platform.ActiveAppFinder;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -15,12 +16,26 @@ class ComboWatcherEventIndexTest {
     private final Instant[] now = {Instant.EPOCH};
 
     private ComboWatcher watcher(String combo) {
-        Configuration configuration = ConfigurationParser.parse(
-                List.of("idle-mode.noop.test=" + combo),
+        return watcher(List.of("idle-mode.noop.test=" + combo), new ArrayList<>());
+    }
+
+    private ComboWatcher watcher(List<String> configurationLines, List<Command> runCommands) {
+        Configuration configuration = ConfigurationParser.parse(configurationLines,
                 KeyboardLayout.keyboardLayout("00000409", null));
         ModeMap modeMap = configuration.modeMap();
         ActiveAppFinder activeAppFinder = () -> new App("test.exe");
-        ComboWatcher watcher = new ComboWatcher(null, null, activeAppFinder,
+        CommandRunner commandRunner = new CommandRunner(null, null, null, null) {
+            @Override
+            public boolean runningAtomicCommand() {
+                return false;
+            }
+
+            @Override
+            public void run(Command command, Key eventKey) {
+                runCommands.add(command);
+            }
+        };
+        ComboWatcher watcher = new ComboWatcher(commandRunner, null, activeAppFinder,
                 () -> now[0], Set.of(), Set.of(), false, modeMap,
                 configuration.initiallySetVariables(), configuration.virtualKeys(),
                 configuration.initiallyPressedVirtualKeys());
@@ -76,5 +91,30 @@ class ComboWatcherEventIndexTest {
         ComboWatcher watcher = watcher("#{x}-0-1000 +a +b");
         assertTrue(press(watcher, "x").isIgnoredByLeadingWait());
         assertTrue(press(watcher, "a").isPartOfComboSequence());
+    }
+
+    @Test
+    void replayLastMacroComboAcceptsShiftHeldAcrossBothAtCharacters() {
+        ComboWatcher watcher = watcher("+leftshift +2 -2 +2");
+
+        assertTrue(press(watcher, "leftshift").isPartOfComboSequence());
+        assertTrue(press(watcher, "2").isPartOfComboSequence());
+        assertTrue(release(watcher, "2").isPartOfComboSequence());
+        assertTrue(press(watcher, "2").isPartOfCompletedComboSequence());
+    }
+
+    @Test
+    void macroRegisterKeyDoesNotAlsoRunAnOrdinaryCombo() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(List.of(
+                "idle-mode.start-move.left=+a",
+                "idle-mode.start-macro-recording=+q -q +a"), runCommands);
+
+        press(watcher, "q");
+        release(watcher, "q");
+        press(watcher, "a");
+
+        assertTrue(runCommands.contains(new Command.StartMacroRecording()));
+        assertFalse(runCommands.contains(new Command.StartMoveLeft()));
     }
 }

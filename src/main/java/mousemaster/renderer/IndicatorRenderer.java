@@ -10,6 +10,7 @@ import mousemaster.*;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -23,8 +24,11 @@ public final class IndicatorRenderer {
     private TransparentWindow window;
     private IndicatorWidget widget;
     private IndicatorLabelWidget labelWidget;
+    private IndicatorStatusWidget statusWidget;
     private Indicator currentIndicator;
     private int maxIndicatorShadowPadding;
+    private int maxWindowWidth;
+    private int maxWindowHeight;
     private FadeAnimator fadeAnimator;
     private boolean showing;
 
@@ -41,6 +45,7 @@ public final class IndicatorRenderer {
             // Label widget is a child of window (not widget) so it renders on top
             // of the shadow effect and can clear/redraw the fill area.
             labelWidget = new IndicatorLabelWidget(window);
+            statusWidget = new IndicatorStatusWidget(window);
         }
         return window;
     }
@@ -109,7 +114,8 @@ public final class IndicatorRenderer {
                     !indicator.shadow().equals(oldIndicator.shadow()) ||
                     indicator.opacity() != oldIndicator.opacity() ||
                     indicator.outerOutline().opacity() != oldIndicator.outerOutline().opacity() ||
-                    indicator.innerOutline().opacity() != oldIndicator.innerOutline().opacity();
+                    indicator.innerOutline().opacity() != oldIndicator.innerOutline().opacity() ||
+                    !Objects.equals(indicator.statusText(), oldIndicator.statusText());
             boolean positionChanged = oldIndicator == null ||
                     indicator.position() != oldIndicator.position();
             applyShadow = sizeOrShadowChanged;
@@ -140,8 +146,35 @@ public final class IndicatorRenderer {
         int visualSize = size + 2 * outlinePadding;
         Point topLeft = indicatorTopLeft(mouseRectangle, cursorVisualCenter, activeScreen,
                 zoom, indicator, visualSize);
-        moveAndResize((int) Math.round(topLeft.x()), (int) Math.round(topLeft.y()),
-                size, outlinePadding, shadowPadding, screenScale);
+        int badgeWidth = statusBadgeWidth(indicator, screenScale);
+        int badgeHeight = statusBadgeHeight(indicator, screenScale);
+        int badgeGap = statusBadgeGap(indicator, screenScale);
+        int visualTopLeftX = (int) Math.round(topLeft.x());
+        int visualTopLeftY = (int) Math.round(topLeft.y());
+        Rectangle screen = activeScreen.rectangle();
+        boolean badgeOnRight = badgeWidth == 0 ||
+                visualTopLeftX + visualSize + badgeGap + badgeWidth <=
+                        screen.x() + screen.width() ||
+                visualTopLeftX - badgeGap - badgeWidth < screen.x();
+        int badgeX = badgeOnRight ? visualTopLeftX + visualSize + badgeGap :
+                visualTopLeftX - badgeGap - badgeWidth;
+        int badgeY = visualTopLeftY + (visualSize - badgeHeight) / 2;
+        moveAndResize(visualTopLeftX, visualTopLeftY, size, outlinePadding,
+                shadowPadding, screenScale, badgeX, badgeY, badgeWidth, badgeHeight);
+    }
+
+    private static int statusBadgeWidth(Indicator indicator, double scale) {
+        if (indicator.statusText() == null)
+            return 0;
+        return (int) Math.ceil((indicator.statusText().length() * 7d + 14d) * scale);
+    }
+
+    private static int statusBadgeHeight(Indicator indicator, double scale) {
+        return indicator.statusText() == null ? 0 : (int) Math.ceil(20d * scale);
+    }
+
+    private static int statusBadgeGap(Indicator indicator, double scale) {
+        return indicator.statusText() == null ? 0 : (int) Math.ceil(4d * scale);
     }
 
     private static final int indicatorEdgeThreshold = 100;
@@ -201,7 +234,11 @@ public final class IndicatorRenderer {
     }
 
     /** An offscreen-rendered indicator: premultiplied ARGB (0xAARRGGBB), row-major. */
-    public record CursorImage(int[] argb, int width, int height) {}
+    public record CursorImage(int[] argb, int width, int height,
+                              int indicatorCenterX, int indicatorCenterY) {}
+
+    private record CursorRenderLayout(int width, int height,
+                                      int indicatorCenterX, int indicatorCenterY) {}
 
     /** Renders the indicator's widget tree into a premultiplied-ARGB image for use as the
      *  system cursor, centered on the indicator's visual center. */
@@ -211,46 +248,61 @@ public final class IndicatorRenderer {
             return null;
         int outlinePadding = indicatorOutlinePadding(indicator, scale);
         int shadowPadding = indicatorShadowPadding(indicator, scale);
-        int imageSize = size + 2 * (outlinePadding + shadowPadding);
         window();
         applyIndicator(indicator, true, scale);
-        sizeWidgetsForRender(size, outlinePadding, shadowPadding, scale);
-        QImage image = new QImage(imageSize, imageSize,
+        CursorRenderLayout layout =
+                sizeWidgetsForRender(indicator, size, outlinePadding, shadowPadding, scale);
+        QImage image = new QImage(layout.width(), layout.height(),
                 QImage.Format.Format_ARGB32_Premultiplied);
         image.fill(0);
         // The label's point-size font resolves against the image's DPI; match the target
         // screen so it renders at the right size on any screen.
         HintMeshRenderer.setQImageDpiForScreen(image, scale);
         window.render(image);
-        int total = imageSize * imageSize * 4;
+        int total = layout.width() * layout.height() * 4;
         byte[] bytes = new byte[total];
         ByteBuffer buffer = image.bits();
         buffer.position(0);
         buffer.get(bytes);
         image.dispose();
-        int[] argb = new int[imageSize * imageSize];
+        int[] argb = new int[layout.width() * layout.height()];
         for (int i = 0; i < argb.length; i++) {
             int o = i * 4;
             argb[i] = ((bytes[o + 3] & 0xFF) << 24) | ((bytes[o + 2] & 0xFF) << 16) |
                       ((bytes[o + 1] & 0xFF) << 8) | (bytes[o] & 0xFF);
         }
-        return new CursorImage(argb, imageSize, imageSize);
+        return new CursorImage(argb, layout.width(), layout.height(),
+                layout.indicatorCenterX(), layout.indicatorCenterY());
     }
 
     /** Sizes the window and widgets for an offscreen render: widget/label sit inside the
      *  shadow padding, matching moveAndResize's layout but without on-screen positioning. */
-    private void sizeWidgetsForRender(int size, int outlinePadding, int shadowPadding,
-                                      double scale) {
+    private CursorRenderLayout sizeWidgetsForRender(Indicator indicator, int size,
+                                                     int outlinePadding,
+                                                     int shadowPadding, double scale) {
         widget.setOutlineScale(scale);
         int widgetSize = size + 2 * outlinePadding;
-        int windowSize = size + 2 * (outlinePadding + shadowPadding);
-        window.resize(windowSize, windowSize);
-        widget.move(shadowPadding, shadowPadding);
+        int circleBoxSize = widgetSize + 2 * shadowPadding;
+        int badgeWidth = statusBadgeWidth(indicator, scale);
+        int badgeHeight = statusBadgeHeight(indicator, scale);
+        int badgeGap = statusBadgeGap(indicator, scale);
+        int windowWidth = circleBoxSize + badgeGap + badgeWidth;
+        int windowHeight = Math.max(circleBoxSize, badgeHeight);
+        int circleY = (windowHeight - widgetSize) / 2;
+        window.resize(windowWidth, windowHeight);
+        widget.move(shadowPadding, circleY);
         widget.resize(widgetSize, widgetSize);
-        labelWidget.move(shadowPadding, shadowPadding);
+        labelWidget.move(shadowPadding, circleY);
         labelWidget.resize(widgetSize, widgetSize);
         labelWidget.setIndicatorOutlinePadding(outlinePadding);
         labelWidget.setLabelFontScale(1);
+        if (badgeWidth > 0) {
+            statusWidget.move(circleBoxSize + badgeGap,
+                    (windowHeight - badgeHeight) / 2);
+            statusWidget.resize(badgeWidth, badgeHeight);
+        }
+        return new CursorRenderLayout(windowWidth, windowHeight,
+                shadowPadding + widgetSize / 2, circleY + widgetSize / 2);
     }
 
     /** Draws label text centered at (centerX, centerY): outline (if any) then fill, using the
@@ -339,6 +391,14 @@ public final class IndicatorRenderer {
             labelWidget.setGraphicsEffect(null);
             labelWidget.hide();
         }
+        if (indicator.statusText() != null && indicator.statusColor() != null) {
+            statusWidget.setStatus(indicator.statusText(), indicator.statusColor());
+            statusWidget.show();
+        }
+        else {
+            statusWidget.clearStatus();
+            statusWidget.hide();
+        }
     }
 
     /** Applies the indicator, then shows the window (with a fade-in on first appearance). */
@@ -348,6 +408,7 @@ public final class IndicatorRenderer {
         applyIndicator(indicator, applyShadow, shadowScale);
         window.show();
         widget.repaint();
+        statusWidget.repaint();
         showing = true;
         if (!wasShowing) {
             fadeAnimator = new FadeAnimator(
@@ -365,24 +426,43 @@ public final class IndicatorRenderer {
     /** Moves and resizes the window + widgets to the computed visual top-left and sizes. */
     private void moveAndResize(int visualTopLeftX, int visualTopLeftY, int size,
                               int outlinePadding, int shadowPadding,
-                              double outlineScale) {
+                              double outlineScale, int badgeX, int badgeY,
+                              int badgeWidth, int badgeHeight) {
         widget.setOutlineScale(outlineScale);
         // Never shrink the window: the DWM compositor would show the old, larger surface
         // at the new smaller size for one frame, mispositioning the indicator. Extra area
         // is transparent; the visible indicator stays at visualTopLeft regardless.
         maxIndicatorShadowPadding = Math.max(maxIndicatorShadowPadding, shadowPadding);
         shadowPadding = maxIndicatorShadowPadding;
-        int totalPadding = outlinePadding + shadowPadding;
         int widgetSize = size + 2 * outlinePadding;
-        int windowSize = size + 2 * totalPadding;
-        window.move(visualTopLeftX - shadowPadding, visualTopLeftY - shadowPadding);
-        window.resize(windowSize, windowSize);
-        widget.move(shadowPadding, shadowPadding);
+        int requestedLeft = visualTopLeftX - shadowPadding;
+        int requestedTop = visualTopLeftY - shadowPadding;
+        int requestedRight = visualTopLeftX + widgetSize + shadowPadding;
+        int requestedBottom = visualTopLeftY + widgetSize + shadowPadding;
+        if (badgeWidth > 0) {
+            requestedLeft = Math.min(requestedLeft, badgeX);
+            requestedTop = Math.min(requestedTop, badgeY);
+            requestedRight = Math.max(requestedRight, badgeX + badgeWidth);
+            requestedBottom = Math.max(requestedBottom, badgeY + badgeHeight);
+        }
+        int requestedWidth = requestedRight - requestedLeft;
+        int requestedHeight = requestedBottom - requestedTop;
+        maxWindowWidth = Math.max(maxWindowWidth, requestedWidth);
+        maxWindowHeight = Math.max(maxWindowHeight, requestedHeight);
+        window.move(requestedLeft, requestedTop);
+        window.resize(maxWindowWidth, maxWindowHeight);
+        int widgetX = visualTopLeftX - requestedLeft;
+        int widgetY = visualTopLeftY - requestedTop;
+        widget.move(widgetX, widgetY);
         widget.resize(widgetSize, widgetSize);
-        labelWidget.move(shadowPadding, shadowPadding);
+        labelWidget.move(widgetX, widgetY);
         labelWidget.resize(widgetSize, widgetSize);
         labelWidget.setIndicatorOutlinePadding(outlinePadding);
         labelWidget.setLabelFontScale(1);
+        if (badgeWidth > 0) {
+            statusWidget.move(badgeX - requestedLeft, badgeY - requestedTop);
+            statusWidget.resize(badgeWidth, badgeHeight);
+        }
     }
 
     public void hide(boolean allowFade) {
@@ -1057,6 +1137,57 @@ public final class IndicatorRenderer {
                     outlineThickness, outlineColor, labelColor);
             painter.end();
             painter.dispose();
+        }
+    }
+
+    private static class IndicatorStatusWidget extends QWidget {
+
+        private String text;
+        private String color;
+
+        IndicatorStatusWidget(QWidget parent) {
+            super(parent);
+            setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents);
+        }
+
+        void setStatus(String text, String color) {
+            this.text = text;
+            this.color = color;
+            update();
+        }
+
+        void clearStatus() {
+            text = null;
+            color = null;
+            update();
+        }
+
+        @Override
+        protected void paintEvent(QPaintEvent event) {
+            if (text == null || color == null)
+                return;
+            QPainter painter = new QPainter(this);
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, true);
+            painter.setPen(Qt.PenStyle.NoPen);
+            QColor background = new QColor(8, 8, 8, 220);
+            QBrush backgroundBrush = new QBrush(background);
+            painter.setBrush(backgroundBrush);
+            double radius = Math.max(3d, height() * 0.25d);
+            painter.drawRoundedRect(0, 0, width(), height(), radius, radius);
+
+            QFont font = QtHintFont.qFont(FontStyle.defaultName, 8d, FontWeight.BOLD);
+            QColor textColor = QtColorUtil.qColor(color, 1d);
+            QColor outlineColor = new QColor(0, 0, 0, 255);
+            painter.setFont(font);
+            drawLabelText(painter, text, font, width() / 2d, height() / 2d,
+                    1, outlineColor, textColor);
+            painter.end();
+            painter.dispose();
+            backgroundBrush.dispose();
+            background.dispose();
+            font.dispose();
+            textColor.dispose();
+            outlineColor.dispose();
         }
     }
 

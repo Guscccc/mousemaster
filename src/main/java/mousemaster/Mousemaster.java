@@ -18,6 +18,7 @@ public class Mousemaster {
     private Configuration configuration;
     private MouseManager mouseManager;
     private CommandRunner commandRunner;
+    private ComboWatcher comboWatcher;
     private MacroPlayer macroPlayer;
     private KeyboardManager keyboardManager;
     private IndicatorManager indicatorManager;
@@ -27,6 +28,7 @@ public class Mousemaster {
     private KeyboardLayout activeKeyboardLayout;
     private KeyboardLayout forcedActiveKeyboardLayout;
     private final boolean preWarmHints;
+    private final RuntimeMacroManager runtimeMacroManager;
     private boolean logToFileEnabledByConfiguration;
 
     public Mousemaster(Path configurationPath, Platform platform, boolean preWarmHints)
@@ -34,6 +36,9 @@ public class Mousemaster {
         this.configurationPath = configurationPath;
         this.platform = platform;
         this.preWarmHints = preWarmHints;
+        this.runtimeMacroManager = new RuntimeMacroManager(platform.clock(),
+                configurationPath.toAbsolutePath().resolveSibling("mousemaster.macros"));
+        platform.setRuntimeMacroManager(runtimeMacroManager);
         this.activeKeyboardLayout = platform.activeKeyboardLayout();
         QtManager.initialize();
         loadConfiguration(true);
@@ -124,6 +129,8 @@ public class Mousemaster {
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
             macroPlayer.update(delta);
+            runtimeMacroManager.update(delta, platform::replayRuntimeMacroInput);
+            runtimeMacroManager.flushPersistence();
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long macroPlayerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -234,7 +241,8 @@ public class Mousemaster {
                 new HintManager(configuration.positionHistoryConfigurationByName(),
                         screenManager, mouseManager, platform.overlay(),
                         platform.uiAutomation(), platform.activeAppFinder());
-        commandRunner = new CommandRunner(mouseManager, gridManager, hintManager);
+        commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
+                runtimeMacroManager);
         Set<Key> unpressedComboPreconditionKeys = new HashSet<>();
         Set<Key> pressedComboPreconditionKeys = new HashSet<>();
         for (Mode mode : configuration.modeMap().modes()) {
@@ -250,19 +258,22 @@ public class Mousemaster {
                                                          .allKeys());
             }
         }
-        ComboWatcher comboWatcher =
+        comboWatcher =
                 new ComboWatcher(commandRunner, hintManager, platform.activeAppFinder(),
                         platform.clock(),
                         unpressedComboPreconditionKeys,
                         pressedComboPreconditionKeys, configuration.logRedactKeys(),
                         configuration.modeMap(), configuration.initiallySetVariables(),
                         configuration.virtualKeys(), configuration.initiallyPressedVirtualKeys());
+        runtimeMacroManager.setRecordingStateListener(comboWatcher::setMacroRecording);
+        runtimeMacroManager.setReplayingStateListener(comboWatcher::setMacroReplaying);
         keyboardManager = new KeyboardManager(comboWatcher, hintManager,
                 platform.keyRegurgitator());
         macroPlayer = new MacroPlayer(platform.clock(), comboWatcher, keyboardManager, platform.keyboard());
         keyboardManager.setMacroPlayer(macroPlayer);
         KeyboardState keyboardState = new KeyboardState(keyboardManager);
-        indicatorManager = new IndicatorManager(platform.overlay(), mouseState, keyboardState);
+        indicatorManager = new IndicatorManager(platform.overlay(), mouseState,
+                keyboardState, runtimeMacroManager);
         zoomManager = new ZoomManager(screenManager, hintManager, platform.overlay());
         // ComboWatcher is the sole broadcaster to ModeListeners: it broadcasts
         // on mode switch (delegated from ModeController) and on mode mutation.

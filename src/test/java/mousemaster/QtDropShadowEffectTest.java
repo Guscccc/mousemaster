@@ -12,6 +12,7 @@ import io.qt.widgets.QGraphicsEffect;
 import io.qt.widgets.QGraphicsPixmapItem;
 import io.qt.widgets.QGraphicsScene;
 import mousemaster.qt.StackedShadowEffect;
+import mousemaster.renderer.IndicatorRenderer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -86,6 +88,28 @@ class QtDropShadowEffectTest {
                 }
         assertTrue(mismatches.isEmpty(),
                 "the ported blur no longer matches Qt's:\n" + String.join("\n", mismatches));
+    }
+
+    @Test
+    void externalIndicatorStatusDoesNotMoveIndicatorAnchor() {
+        assumeTrue(qtAvailable, "Qt natives are unavailable here");
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                        "idle-mode.indicator.enabled=true",
+                        "idle-mode.indicator.idle.size=26"),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        Indicator base = configuration.modeMap().get(Mode.IDLE_MODE_NAME)
+                .indicator().idleIndicator();
+        Indicator status = IndicatorManager.statusIndicator(base, "#FF00A8",
+                "RECORDING @q");
+        IndicatorRenderer renderer = new IndicatorRenderer();
+
+        IndicatorRenderer.CursorImage baseImage = renderer.renderCursorImage(base, 1d);
+        IndicatorRenderer.CursorImage statusImage = renderer.renderCursorImage(status, 1d);
+
+        assertTrue(statusImage.width() > baseImage.width());
+        assertEquals(baseImage.indicatorCenterX(), statusImage.indicatorCenterX());
+        assertEquals(baseImage.indicatorCenterY(), statusImage.indicatorCenterY());
+        assertTrue(statusImage.indicatorCenterX() < statusImage.width() / 2);
     }
 
     /** The source through a scene carrying {@code effect}, as the hint mesh renders its shadows. */

@@ -9,7 +9,8 @@ public record Indicator(int size, int edgeCount, String hexColor, double opacity
                         Shadow shadow,
                         boolean labelEnabled, String labelText,
                         FontStyle labelFontStyle,
-                        IndicatorPosition position) {
+                        IndicatorPosition position,
+                        String statusText, String statusColor) {
 
     public static class IndicatorBuilder {
         private Integer size;
@@ -122,7 +123,7 @@ public record Indicator(int size, int edgeCount, String hexColor, double opacity
                     outerOutline.build(), innerOutline.build(),
                     shadow.build(),
                     labelEnabled, labelText, labelFontStyle.build(),
-                    position);
+                    position, null, null);
         }
     }
 }

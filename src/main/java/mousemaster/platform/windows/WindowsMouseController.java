@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class WindowsMouseController implements MouseController {
 
     private static final Logger logger = LoggerFactory.getLogger(WindowsMouseController.class);
+    public static final long MOUSEMASTER_INJECTED_EVENT_SIGNATURE = 0x4D4D4D42L;
 
     private final Consumer<WinDef.POINT> mousePositionSetCallback;
 
@@ -302,7 +303,8 @@ public class WindowsMouseController implements MouseController {
             mouseInput.mouseData = new WinDef.DWORD(0);
             mouseInput.dwFlags = new WinDef.DWORD(0);
             mouseInput.time = new WinDef.DWORD(0);
-            mouseInput.dwExtraInfo = new BaseTSD.ULONG_PTR(0L);
+            mouseInput.dwExtraInfo =
+                    new BaseTSD.ULONG_PTR(MOUSEMASTER_INJECTED_EVENT_SIGNATURE);
             input.input.mi = mouseInput;
             input.input.setType(WinUser.MOUSEINPUT.class);
             inputSize = input.size();
@@ -391,6 +393,7 @@ public class WindowsMouseController implements MouseController {
      * just replace each slot's image.
      */
     public void setIndicatorCursor(int[] indicatorArgb, int indicatorWidth, int indicatorHeight,
+                                   int indicatorCenterX, int indicatorCenterY,
                                    boolean includeGlyph) {
         if (glyphByCursorId.isEmpty())
             snapshotSystemGlyphs();
@@ -399,7 +402,7 @@ public class WindowsMouseController implements MouseController {
             if (glyph == null)
                 continue;
             installCompositeCursor(cursorId, indicatorArgb, indicatorWidth, indicatorHeight,
-                    glyph, includeGlyph);
+                    indicatorCenterX, indicatorCenterY, glyph, includeGlyph);
         }
         cursorHidden = false;
         indicatorCursorInstalled = true;
@@ -566,10 +569,9 @@ public class WindowsMouseController implements MouseController {
      *  pixels are omitted (hide-cursor), but its hotspot and visual center still anchor the
      *  indicator, so the indicator stays put when the glyph is toggled. */
     private void installCompositeCursor(long cursorId, int[] indicatorArgb, int indicatorWidth,
-                                        int indicatorHeight, GlyphImage glyph,
+                                        int indicatorHeight, int indicatorCenterX,
+                                        int indicatorCenterY, GlyphImage glyph,
                                         boolean includeGlyph) {
-        int indicatorCenterX = indicatorWidth / 2;
-        int indicatorCenterY = indicatorHeight / 2;
         // Extents relative to the hotspot; the indicator is centered on the glyph's visual
         // center so it sits where the window overlay would place it.
         int indicatorCenterRelX = glyph.visualCenterX - glyph.hotspotX;

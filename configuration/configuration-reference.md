@@ -24,6 +24,7 @@
 - [Position history](#position-history)
 - [Target practice](#target-practice)
 - [Macros](#macros)
+- [Recorded macros](#recorded-macros)
 - [Console window](#console-window)
 - [Logging](#logging)
 - [Keyboard layout](#keyboard-layout)
@@ -1240,6 +1241,64 @@ normal-mode.target-practice=+leftalt +targetpractice | _{leftalt} +targetpractic
 ```
 
 The bundled configurations bind this to _leftalt + capslock_. If the target practice overlay is already open, running the same command closes it. When the target practice overlay opens and `target-practice-mode=normal-mode` is configured, Mousemaster also switches into `target-practice-mode` so the normal `f` hint shortcut works while training. The practice overlay does not capture practice-specific keyboard shortcuts, so your regular Mousemaster bindings remain in charge.
+
+## Recorded macros
+
+Mousemaster can record the commands you perform and replay them later, similarly to Vim
+macro registers. Registers are persisted in `mousemaster.macros` next to the active
+configuration file, so they remain available after Mousemaster restarts.
+
+The bundled user configuration uses Vim-style controls:
+
+```properties
+# q followed by a-z starts recording that register. q stops recording.
+normal-mode.start-macro-recording=^{ismacrorecording} +q -q +macroregister
+normal-mode.stop-macro-recording=_{ismacrorecording} +q
+
+# @ followed by a-z replays that register. @@ repeats the last replay.
+normal-mode.replay-macro={+macromod +macroat} {-macroat -macromod} +macroregister
+normal-mode.replay-last-macro=+macromod +macroat -macroat +macroat \
+  | {+macromod +macroat} {-macroat -macromod} {+macromod +macroat}
+```
+
+The first `@@` form matches normal typing where Shift remains held while the `2` key is
+tapped twice. The second form also accepts releasing and pressing Shift between the two
+`@` characters.
+
+The dynamic commands use the key that completes the combo as the register name.
+That register key is consumed as macro control input and does not also trigger another
+normal-mode combo.
+Fixed named registers remain available for custom configurations:
+
+```properties
+normal-mode.toggle-macro-recording.browser=+f11
+normal-mode.replay-macro.browser=+f12
+```
+
+Recording stores physical keyboard input, mouse button actions, wheel input, and their
+timing. Input continues to be recorded after Alt+E switches Mousemaster to idle mode, so
+a macro can type or click in another application and then reactivate Mousemaster.
+Arbitrary physical pointer motion is not recorded; use Mousemaster movement or hint
+commands when a macro needs to position the pointer.
+
+Replay starts the first recorded input immediately and preserves the delays between
+subsequent inputs. Time spent deciding what to do after starting a recording is not
+replayed.
+
+During replay, physical Alt+E stops replay and performs its usual mode toggle. Physical
+Ctrl+C also stops replay. Replayed Alt+E and Ctrl+C are tagged as Mousemaster-generated,
+so they do not stop their own replay. `break-macro` also stops both configured macro
+playback and recorded macro playback.
+
+During recording and replay, the pointer keeps its normal mouse-state shape, color,
+outlines, and configured label. A separate badge outside the pointer reads
+`RECORDING @<register>` in pink or `REPLAYING @<register>` in cyan.
+The built-in virtual keys `ismacrorecording` and `ismacroreplaying` are also available
+for combo preconditions and property mutation:
+
+```properties
+normal-mode.indicator.idle.color=#FF0000 | _{ismacrorecording} -> #FF00FF
+```
 
 ## Macros
 

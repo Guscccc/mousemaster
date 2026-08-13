@@ -54,6 +54,7 @@ public class WindowsPlatform implements Platform {
     private List<MousePositionListener> mousePositionListeners;
     private ModeMap modeMap;
     private ZoomManager zoomManager;
+    private RuntimeMacroManager runtimeMacroManager;
     private final Map<Key, AtomicReference<Double>> currentlyPressedNotEatenKeys = new HashMap<>();
     private WinUser.HHOOK keyboardHook;
     private WinUser.HHOOK mouseHook;
@@ -278,6 +279,44 @@ public class WindowsPlatform implements Platform {
         while (User32.INSTANCE.GetMessage(msg, null, 0, 0) > 0) {
             User32.INSTANCE.TranslateMessage(msg);
             User32.INSTANCE.DispatchMessage(msg);
+        }
+    }
+
+    @Override
+    public void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {
+        this.runtimeMacroManager = runtimeMacroManager;
+    }
+
+    @Override
+    public void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {
+        switch (input) {
+            case RuntimeMacroManager.KeyInput(Key key, boolean press) -> {
+                KeyEvent event = press ? new PressKeyEvent(clock.now(), key) :
+                        new ReleaseKeyEvent(clock.now(), key);
+                if (!processKeyEvent(event, 0, false))
+                    keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(key, press,
+                            MacroMoveDestination.OS)), false);
+            }
+            case RuntimeMacroManager.MouseButtonInput(RuntimeMacroManager.MouseButton button,
+                                                       boolean press) -> {
+                switch (button) {
+                    case LEFT -> {
+                        if (press) mouse.pressLeft(); else mouse.releaseLeft();
+                    }
+                    case MIDDLE -> {
+                        if (press) mouse.pressMiddle(); else mouse.releaseMiddle();
+                    }
+                    case RIGHT -> {
+                        if (press) mouse.pressRight(); else mouse.releaseRight();
+                    }
+                }
+            }
+            case RuntimeMacroManager.MouseWheelInput(boolean horizontal, int delta) -> {
+                if (horizontal)
+                    mouse.wheelHorizontallyBy(delta > 0, Math.abs(delta));
+                else
+                    mouse.wheelVerticallyBy(delta < 0, Math.abs(delta));
+            }
         }
     }
 
@@ -618,15 +657,23 @@ public class WindowsPlatform implements Platform {
                             }
                             else {
                                 if (keyEvent != null) {
-                                    if (processKeyEvent(keyEvent, info.flags, altgrLeftctrl)) {
-                                        // Track if the real VK_RMENU press was eaten by the hook.
-                                        // If it wasn't (hook timeout from slow rendering),
-                                        // we must not eat the VK_RMENU release later.
-                                        if (!altgrLeftctrl && keyEvent.isPress() &&
-                                            keyEvent.key().equals(Key.rightalt))
-                                            altgrRightaltPressEaten = true;
+                                    boolean playbackBreakerEaten = runtimeMacroManager != null &&
+                                            runtimeMacroManager.beforePhysicalKeyEvent(keyEvent);
+                                    if (playbackBreakerEaten) {
                                         eaten = true;
+                                        break;
                                     }
+                                        if (processKeyEvent(keyEvent, info.flags, altgrLeftctrl)) {
+                                            // Track if the real VK_RMENU press was eaten by the hook.
+                                            // If it wasn't (hook timeout from slow rendering),
+                                            // we must not eat the VK_RMENU release later.
+                                            if (!altgrLeftctrl && keyEvent.isPress() &&
+                                                keyEvent.key().equals(Key.rightalt))
+                                                altgrRightaltPressEaten = true;
+                                            eaten = true;
+                                        }
+                                        if (runtimeMacroManager != null)
+                                            runtimeMacroManager.physicalKeyEvent(keyEvent);
                                 }
                             }
                             break;
@@ -829,11 +876,11 @@ public class WindowsPlatform implements Platform {
             WinDef.POINT mousePosition = info.pt;
             latestMousePosition.set(encodeMousePosition(mousePosition.x,
                     mousePosition.y));
-            if ((info.flags & ExtendedUser32.LLMHF_INJECTED) ==
-                ExtendedUser32.LLMHF_INJECTED) {
-                // SendInput from another app (or from mousemaster).
-            }
-            else {
+            boolean injected = (info.flags & ExtendedUser32.LLMHF_INJECTED) ==
+                               ExtendedUser32.LLMHF_INJECTED;
+            if (!injected) {
+                if (runtimeMacroManager != null)
+                    recordPhysicalMouseInput(wParam.intValue(), info.mouseData);
                 int WM_MOUSEMOVE = 0x0200;
                 if (wParam.intValue() != WM_MOUSEMOVE) {
                     // This is racy, but regurgitating from the event loop (where
@@ -853,6 +900,28 @@ public class WindowsPlatform implements Platform {
     public void mousePositionSet(WinDef.POINT mousePosition) {
         latestMousePosition.set(encodeMousePosition(mousePosition.x,
                 mousePosition.y));
+    }
+
+    private void recordPhysicalMouseInput(int message, int mouseData) {
+        switch (message) {
+            case 0x0201 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.LEFT, true);
+            case 0x0202 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.LEFT, false);
+            case 0x0207 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.MIDDLE, true);
+            case 0x0208 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.MIDDLE, false);
+            case 0x0204 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.RIGHT, true);
+            case 0x0205 -> runtimeMacroManager.physicalMouseButton(
+                    RuntimeMacroManager.MouseButton.RIGHT, false);
+            case 0x020A -> runtimeMacroManager.physicalMouseWheel(false,
+                    (short) ((mouseData >>> 16) & 0xFFFF));
+            case 0x020E -> runtimeMacroManager.physicalMouseWheel(true,
+                    (short) ((mouseData >>> 16) & 0xFFFF));
+            default -> { }
+        }
     }
 
     private static long encodeMousePosition(int x, int y) {

@@ -305,6 +305,11 @@ public class ConfigurationParser {
                 new Property<>("target-practice", Map.of()),
                 new Property<>("break-combo-preparation", Map.of()),
                 new Property<>("break-macro", Map.of()),
+                new Property<>("toggle-macro-recording", Map.of()),
+                new Property<>("start-macro-recording", Map.of()),
+                new Property<>("stop-macro-recording", Map.of()),
+                new Property<>("replay-macro", Map.of()),
+                new Property<>("replay-last-macro", Map.of()),
                 new Property<>("macro", Map.of()),
                 new Property<>("mutate-mode", Map.of()),
                 new Property<>("set-variable", Map.of()),
@@ -1518,6 +1523,50 @@ public class ConfigurationParser {
                     childPropertiesByParentProperty, nonRootPropertyKeys);
             case "break-macro" -> mode.comboMap.breakMacro.parseReferenceOr(propertyKey, propertyValue,
                     commandsByCombo -> setCommand(mode.comboMap.breakMacro.builder, propertyValue, new BreakMacro(), propertyKey, defaultComboMoveDuration, keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "toggle-macro-recording" -> {
+                if (keyMatcher.group(group3) == null ||
+                    keyMatcher.group(group4) == null)
+                    throw new IllegalArgumentException(
+                            "toggle-macro-recording requires a register name: toggle-macro-recording.<register>");
+                setCommand(mode.comboMap.toggleMacroRecording.builder, propertyValue,
+                        new ToggleMacroRecording(keyMatcher.group(group4)), propertyKey,
+                        defaultComboMoveDuration, keyAliases, appAliases, keyResolver,
+                        allVariableNames);
+            }
+            case "start-macro-recording" ->
+                    mode.comboMap.startMacroRecording.parseReferenceOr(
+                            propertyKey, propertyValue,
+                            commandsByCombo -> setCommand(
+                                    mode.comboMap.startMacroRecording.builder,
+                                    propertyValue, new StartMacroRecording(), propertyKey,
+                                    defaultComboMoveDuration, keyAliases, appAliases,
+                                    keyResolver, allVariableNames),
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "stop-macro-recording" ->
+                    mode.comboMap.stopMacroRecording.parseReferenceOr(
+                            propertyKey, propertyValue,
+                            commandsByCombo -> setCommand(
+                                    mode.comboMap.stopMacroRecording.builder,
+                                    propertyValue, new StopMacroRecording(), propertyKey,
+                                    defaultComboMoveDuration, keyAliases, appAliases,
+                                    keyResolver, allVariableNames),
+                            childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "replay-macro" -> {
+                Command replayCommand = keyMatcher.group(group3) == null ||
+                                        keyMatcher.group(group4) == null ?
+                        new ReplayMacroFromKey() :
+                        new ReplayMacro(keyMatcher.group(group4));
+                setCommand(mode.comboMap.replayMacro.builder, propertyValue,
+                        replayCommand, propertyKey, defaultComboMoveDuration,
+                        keyAliases, appAliases, keyResolver, allVariableNames);
+            }
+            case "replay-last-macro" -> mode.comboMap.replayLastMacro.parseReferenceOr(
+                    propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.replayLastMacro.builder,
+                            propertyValue, new ReplayLastMacro(), propertyKey,
+                            defaultComboMoveDuration, keyAliases, appAliases, keyResolver,
+                            allVariableNames),
                     childPropertiesByParentProperty, nonRootPropertyKeys);
             case "noop" -> {
                 if (keyMatcher.group(group3) == null)
@@ -3722,6 +3771,11 @@ public class ConfigurationParser {
         Property<Map<Combo, List<Command>>> targetPractice;
         Property<Map<Combo, List<Command>>> breakComboPreparation;
         Property<Map<Combo, List<Command>>> breakMacro;
+        Property<Map<Combo, List<Command>>> toggleMacroRecording;
+        Property<Map<Combo, List<Command>>> startMacroRecording;
+        Property<Map<Combo, List<Command>>> stopMacroRecording;
+        Property<Map<Combo, List<Command>>> replayMacro;
+        Property<Map<Combo, List<Command>>> replayLastMacro;
         Property<Map<Combo, List<Command>>> macro;
         Property<Map<Combo, List<Command>>> mutateMode;
         Property<Map<Combo, List<Command>>> noop;
@@ -3755,6 +3809,11 @@ public class ConfigurationParser {
             targetPractice = new ComboMapProperty("target-practice", modeName, propertyByKey);
             breakComboPreparation = new ComboMapProperty("break-combo-preparation", modeName, propertyByKey);
             breakMacro = new ComboMapProperty("break-macro", modeName, propertyByKey);
+            toggleMacroRecording = new ComboMapProperty("toggle-macro-recording", modeName, propertyByKey);
+            startMacroRecording = new ComboMapProperty("start-macro-recording", modeName, propertyByKey);
+            stopMacroRecording = new ComboMapProperty("stop-macro-recording", modeName, propertyByKey);
+            replayMacro = new ComboMapProperty("replay-macro", modeName, propertyByKey);
+            replayLastMacro = new ComboMapProperty("replay-last-macro", modeName, propertyByKey);
             macro = new ComboMapProperty("macro", modeName, propertyByKey);
             mutateMode = new ComboMapProperty("mutate-mode", modeName, propertyByKey);
             noop = new ComboMapProperty("noop", modeName, propertyByKey);
@@ -3845,6 +3904,11 @@ public class ConfigurationParser {
             add(commandsByCombo, targetPractice.builder);
             add(commandsByCombo, breakComboPreparation.builder);
             add(commandsByCombo, breakMacro.builder);
+            add(commandsByCombo, toggleMacroRecording.builder);
+            add(commandsByCombo, startMacroRecording.builder);
+            add(commandsByCombo, stopMacroRecording.builder);
+            add(commandsByCombo, replayMacro.builder);
+            add(commandsByCombo, replayLastMacro.builder);
             add(commandsByCombo, macro.builder);
             add(commandsByCombo, mutateMode.builder);
             add(commandsByCombo, noop.builder);

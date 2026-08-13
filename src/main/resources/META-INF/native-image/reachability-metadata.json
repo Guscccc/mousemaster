@@ -6785,7 +6785,9 @@
             "boolean",
             "java.lang.String",
             "mousemaster.FontStyle",
-            "mousemaster.IndicatorPosition"
+            "mousemaster.IndicatorPosition",
+            "java.lang.String",
+            "java.lang.String"
           ]
         },
         {
@@ -6830,6 +6832,14 @@
         },
         {
           "name": "size",
+          "parameterTypes": []
+        },
+        {
+          "name": "statusColor",
+          "parameterTypes": []
+        },
+        {
+          "name": "statusText",
           "parameterTypes": []
         }
       ]
@@ -8180,6 +8190,30 @@
     },
     {
       "type": "mousemaster.renderer.IndicatorRenderer$IndicatorLabelWidget$WhenMappings"
+    },
+    {
+      "type": "mousemaster.renderer.IndicatorRenderer$IndicatorStatusWidget",
+      "allDeclaredFields": true,
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "clearStatus",
+          "parameterTypes": []
+        },
+        {
+          "name": "paintEvent",
+          "parameterTypes": [
+            "io.qt.gui.QPaintEvent"
+          ]
+        },
+        {
+          "name": "setStatus",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        }
+      ]
     },
     {
       "type": "mousemaster.renderer.IndicatorRenderer$IndicatorShadowEffect",

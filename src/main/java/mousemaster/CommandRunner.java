@@ -13,13 +13,16 @@ public class CommandRunner {
     private final MouseManager mouseManager;
     private final GridManager gridManager;
     private final HintManager hintManager;
+    private final RuntimeMacroManager runtimeMacroManager;
     private MacroPlayer macroPlayer;
 
     public CommandRunner(MouseManager mouseManager, GridManager gridManager,
-                         HintManager hintManager) {
+                         HintManager hintManager,
+                         RuntimeMacroManager runtimeMacroManager) {
         this.mouseManager = mouseManager;
         this.gridManager = gridManager;
         this.hintManager = hintManager;
+        this.runtimeMacroManager = runtimeMacroManager;
     }
 
     public void setModeController(ModeController modeController) {
@@ -112,7 +115,25 @@ public class CommandRunner {
             case UnsetVariable unsetVariable -> {}
             case ResetVariables resetVariables -> {}
 
-            case BreakMacro breakMacro -> macroPlayer.breakMacro();
+            case BreakMacro breakMacro -> {
+                macroPlayer.breakMacro();
+                runtimeMacroManager.breakPlayback();
+            }
+
+            case ToggleMacroRecording(String register) ->
+                    runtimeMacroManager.toggleRecording(register, eventKey);
+            case StartMacroRecording startMacroRecording -> {
+                if (eventKey != null)
+                    runtimeMacroManager.startRecording(eventKey.name(), eventKey);
+            }
+            case StopMacroRecording stopMacroRecording ->
+                    runtimeMacroManager.stopRecording();
+            case ReplayMacro(String register) -> runtimeMacroManager.replay(register);
+            case ReplayMacroFromKey replayMacroFromKey -> {
+                if (eventKey != null)
+                    runtimeMacroManager.replay(eventKey.name());
+            }
+            case ReplayLastMacro replayLastMacro -> runtimeMacroManager.replayLast();
 
             case Noop noop -> {}
 

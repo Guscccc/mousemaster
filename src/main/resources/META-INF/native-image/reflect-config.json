@@ -829,7 +829,7 @@
 {
   "name":"mousemaster.Indicator",
   "allRecordComponents":true,
-  "methods":[{"name":"<init>","parameterTypes":["int","int","java.lang.String","double","mousemaster.IndicatorOutline","mousemaster.IndicatorOutline","mousemaster.Shadow","boolean","java.lang.String","mousemaster.FontStyle","mousemaster.IndicatorPosition"] }, {"name":"edgeCount","parameterTypes":[] }, {"name":"hexColor","parameterTypes":[] }, {"name":"innerOutline","parameterTypes":[] }, {"name":"labelEnabled","parameterTypes":[] }, {"name":"labelFontStyle","parameterTypes":[] }, {"name":"labelText","parameterTypes":[] }, {"name":"opacity","parameterTypes":[] }, {"name":"outerOutline","parameterTypes":[] }, {"name":"position","parameterTypes":[] }, {"name":"shadow","parameterTypes":[] }, {"name":"size","parameterTypes":[] }]
+  "methods":[{"name":"<init>","parameterTypes":["int","int","java.lang.String","double","mousemaster.IndicatorOutline","mousemaster.IndicatorOutline","mousemaster.Shadow","boolean","java.lang.String","mousemaster.FontStyle","mousemaster.IndicatorPosition","java.lang.String","java.lang.String"] }, {"name":"edgeCount","parameterTypes":[] }, {"name":"hexColor","parameterTypes":[] }, {"name":"innerOutline","parameterTypes":[] }, {"name":"labelEnabled","parameterTypes":[] }, {"name":"labelFontStyle","parameterTypes":[] }, {"name":"labelText","parameterTypes":[] }, {"name":"opacity","parameterTypes":[] }, {"name":"outerOutline","parameterTypes":[] }, {"name":"position","parameterTypes":[] }, {"name":"shadow","parameterTypes":[] }, {"name":"size","parameterTypes":[] }, {"name":"statusColor","parameterTypes":[] }, {"name":"statusText","parameterTypes":[] }]
 },
 {
   "name":"mousemaster.IndicatorConfiguration",
@@ -1149,6 +1149,14 @@
 },
 {
   "name":"mousemaster.renderer.IndicatorRenderer$IndicatorLabelWidget$WhenMappings"
+},
+{
+  "name":"mousemaster.renderer.IndicatorRenderer$IndicatorStatusWidget",
+  "allDeclaredFields":true,
+  "allDeclaredClasses":true,
+  "queryAllDeclaredMethods":true,
+  "queryAllDeclaredConstructors":true,
+  "methods":[{"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }]
 },
 {
   "name":"mousemaster.renderer.IndicatorRenderer$IndicatorShadowEffect",

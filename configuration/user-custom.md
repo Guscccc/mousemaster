@@ -7,7 +7,7 @@
 - Press _alt + e_ to activate.
 - Press _alt + capslock_ to open/close target practice.
 - Press _w_, _a_, _s_, _d_ to move the mouse.
-- Press _q_ or _i_ to deactivate. Holding _alt_ turns _i_, _j_, _k_, _l_ into arrow keys instead.
+- Press _i_ to deactivate. Holding _alt_ turns _i_, _j_, _k_, _l_ into arrow keys instead.
 - The active keyboard layout is forced to _us-qwerty_ to prevent focus changes from reloading the configuration.
 
 ![User custom key map](user-custom-keymap.svg)
@@ -63,6 +63,15 @@ _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the
 
 - Display one large hint label on each screen for quickly moving from one screen to another.
 - Go back to normal mode with _c_, _esc_ or _backspace_.
+
+## Vim-style macros
+
+- Press _q_ followed by any letter to start recording that register; press _q_ again to stop.
+- Press _@_ followed by a register letter to replay it.
+- Press _@@_ to replay the most recently replayed register. Type it normally by keeping _shift_ held and tapping _2_ twice.
+- The register letter is consumed as macro control input; it does not also activate its normal-mode binding.
+- A separate badge outside the normal pointer indicator reads `RECORDING @<register>` in pink or `REPLAYING @<register>` in cyan. The pointer's normal mouse-state color and label remain unobstructed.
+- Macros persist across Mousemaster restarts. Physical _alt + e_ or _ctrl + c_ stops an active replay.
 
 ## Center Mouse after Alt-Tab
 

@@ -7,13 +7,16 @@ public class IndicatorManager implements ModeListener {
     private final Overlay overlay;
     private final MouseState mouseState;
     private final KeyboardState keyboardState;
+    private final RuntimeMacroManager runtimeMacroManager;
     private Mode currentMode;
 
     public IndicatorManager(Overlay overlay, MouseState mouseState,
-                            KeyboardState keyboardState) {
+                            KeyboardState keyboardState,
+                            RuntimeMacroManager runtimeMacroManager) {
         this.overlay = overlay;
         this.mouseState = mouseState;
         this.keyboardState = keyboardState;
+        this.runtimeMacroManager = runtimeMacroManager;
     }
 
     public void update(double delta) {
@@ -30,7 +33,9 @@ public class IndicatorManager implements ModeListener {
     }
 
     private void updateIndicator(boolean allowFade) {
-        if (currentMode.indicator().enabled()) {
+        boolean macroStatus = runtimeMacroManager.recording() ||
+                              runtimeMacroManager.replaying();
+        if (currentMode.indicator().enabled() || macroStatus) {
             Indicator indicator = activeIndicator();
             if (indicator.hexColor() == null)
                 overlay.hideIndicator(allowFade);
@@ -53,6 +58,17 @@ public class IndicatorManager implements ModeListener {
 
     private Indicator activeIndicator() {
         IndicatorConfiguration config = currentMode.indicator();
+        Indicator stateIndicator = activeStateIndicator(config);
+        if (runtimeMacroManager.replaying())
+            return statusIndicator(stateIndicator, "#00B7FF", "REPLAYING @" +
+                    runtimeMacroManager.replayingRegister());
+        if (runtimeMacroManager.recording())
+            return statusIndicator(stateIndicator, "#FF00A8", "RECORDING @" +
+                    runtimeMacroManager.recordingRegister());
+        return stateIndicator;
+    }
+
+    private Indicator activeStateIndicator(IndicatorConfiguration config) {
         if (keyboardState.pressingUnhandledKeyInCurrentMode() &&
             config.unhandledKeyPressIndicator().hexColor() != null)
             return config.unhandledKeyPressIndicator();
@@ -67,5 +83,12 @@ public class IndicatorManager implements ModeListener {
         if (mouseState.moving() && config.moveIndicator().hexColor() != null)
             return config.moveIndicator();
         return config.idleIndicator();
+    }
+
+    static Indicator statusIndicator(Indicator base, String color, String label) {
+        return new Indicator(base.size(), base.edgeCount(), base.hexColor(), base.opacity(),
+                base.outerOutline(), base.innerOutline(), base.shadow(),
+                base.labelEnabled(), base.labelText(), base.labelFontStyle(),
+                base.position(), label, color);
     }
 }

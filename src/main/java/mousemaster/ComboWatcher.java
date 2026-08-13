@@ -296,6 +296,34 @@ public class ComboWatcher {
             preconditionOnlyNonMutationComboRefreshPending = true;
     }
 
+    public void setMacroRecording(boolean recording) {
+        boolean changed = recording ?
+                currentlyPressedComboKeys.add(BuiltInVirtualKey.IS_MACRO_RECORDING) :
+                currentlyPressedComboKeys.remove(BuiltInVirtualKey.IS_MACRO_RECORDING);
+        if (!changed)
+            return;
+        if (builtInVirtualKeysReferencedByPreconditionOnlyMutations
+                .contains(BuiltInVirtualKey.IS_MACRO_RECORDING))
+            refreshPreconditionOnlyMutations();
+        if (builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos
+                .contains(BuiltInVirtualKey.IS_MACRO_RECORDING))
+            preconditionOnlyNonMutationComboRefreshPending = true;
+    }
+
+    public void setMacroReplaying(boolean replaying) {
+        boolean changed = replaying ?
+                currentlyPressedComboKeys.add(BuiltInVirtualKey.IS_MACRO_REPLAYING) :
+                currentlyPressedComboKeys.remove(BuiltInVirtualKey.IS_MACRO_REPLAYING);
+        if (!changed)
+            return;
+        if (builtInVirtualKeysReferencedByPreconditionOnlyMutations
+                .contains(BuiltInVirtualKey.IS_MACRO_REPLAYING))
+            refreshPreconditionOnlyMutations();
+        if (builtInVirtualKeysReferencedByPreconditionOnlyNonMutationCombos
+                .contains(BuiltInVirtualKey.IS_MACRO_REPLAYING))
+            preconditionOnlyNonMutationComboRefreshPending = true;
+    }
+
     public record ComboWatcherUpdateResult(List<ComboAndMatch> completedCombos,
                                            boolean preparationIsNotPrefixAnymore,
                                            boolean hasComboPreparationBreaker,
@@ -1136,10 +1164,14 @@ public class ComboWatcher {
 
 
     private void runCommands(List<Command> commandsToRun) {
+        runCommands(commandsToRun, lastKeyEvent == null ? null : lastKeyEvent.key());
+    }
+
+    private void runCommands(List<Command> commandsToRun, Key eventKey) {
         if (commandsToRun.isEmpty())
             return;
         boolean traceEnabled = logger.isTraceEnabled();
-        Key lastEventKey = lastKeyEvent == null ? null : lastKeyEvent.key();
+        Key lastEventKey = eventKey;
         List<Command> commands = new ArrayList<>(commandsToRun);
         // Run hint selection/unselection commands first, before variable and
         // mutation commands. If a hint command supersedes other commands,
@@ -1429,6 +1461,14 @@ public class ComboWatcher {
      * - Move the Switch commands last: useful for saving a mouse position then switching to position-history mode
      */
     private List<Command> longestComboCommandsLastAndDeduplicate(List<ComboAndCommands> commandsToRun) {
+        // A dynamic runtime macro command consumes its register key. Without this,
+        // the register key can also complete an ordinary one-key combo in the same mode.
+        List<ComboAndCommands> registerSelectionCommands = new ArrayList<>(
+                commandsToRun.stream()
+                        .filter(ComboWatcher::selectsRuntimeMacroRegister)
+                        .toList());
+        if (!registerSelectionCommands.isEmpty())
+            commandsToRun = registerSelectionCommands;
         // Resolve macro aliases before deduplication: each macro command's
         // aliases are resolved using the alias bindings from its combo match.
         attachAliasResolutions(commandsToRun);
@@ -1440,6 +1480,12 @@ public class ComboWatcher {
                             .distinct()
                             .sorted(Comparator.comparing(ComboWatcher::commandOrder))
                             .toList();
+    }
+
+    private static boolean selectsRuntimeMacroRegister(ComboAndCommands comboAndCommands) {
+        return comboAndCommands.commands().stream().anyMatch(
+                command -> command instanceof Command.StartMacroRecording ||
+                           command instanceof Command.ReplayMacroFromKey);
     }
 
     private void attachAliasResolutions(List<ComboAndCommands> comboAndCommandsList) {

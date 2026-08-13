@@ -74,6 +74,18 @@ public sealed interface Command {
 
     record BreakMacro() implements Command {}
 
+    record ToggleMacroRecording(String register) implements Command {}
+
+    record StartMacroRecording() implements Command {}
+
+    record StopMacroRecording() implements Command {}
+
+    record ReplayMacro(String register) implements Command {}
+
+    record ReplayMacroFromKey() implements Command {}
+
+    record ReplayLastMacro() implements Command {}
+
     record Noop(String name) implements Command {}
 
     record SelectHintKey() implements Command {}
