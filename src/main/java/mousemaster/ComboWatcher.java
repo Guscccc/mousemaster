@@ -302,6 +302,10 @@ public class ComboWatcher {
                 currentlyPressedComboKeys.remove(BuiltInVirtualKey.IS_MACRO_RECORDING);
         if (!changed)
             return;
+        if (!recording)
+            // The key that stops recording must not become the prefix of a new
+            // q<register> recording command.
+            breakComboPreparation();
         if (builtInVirtualKeysReferencedByPreconditionOnlyMutations
                 .contains(BuiltInVirtualKey.IS_MACRO_RECORDING))
             refreshPreconditionOnlyMutations();

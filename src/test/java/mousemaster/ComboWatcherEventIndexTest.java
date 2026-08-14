@@ -7,7 +7,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -116,5 +118,61 @@ class ComboWatcherEventIndexTest {
 
         assertTrue(runCommands.contains(new Command.StartMacroRecording()));
         assertFalse(runCommands.contains(new Command.StartMoveLeft()));
+    }
+
+    @Test
+    void stoppingMacroRecordingDoesNotStartAnotherRegisterSelection() {
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                        "key-alias.macroregister.us-qwerty=q w",
+                        "idle-mode.start-macro-recording=" +
+                                "^{ismacrorecording} +q -q +macroregister",
+                        "idle-mode.stop-macro-recording=_{ismacrorecording} +q"),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        ModeMap modeMap = configuration.modeMap();
+        List<Command> runCommands = new ArrayList<>();
+        AtomicReference<ComboWatcher> watcherReference = new AtomicReference<>();
+        CommandRunner commandRunner = new CommandRunner(null, null, null, null) {
+            @Override
+            public boolean runningAtomicCommand() {
+                return false;
+            }
+
+            @Override
+            public void run(Command command, Key eventKey) {
+                runCommands.add(command);
+                if (command instanceof Command.StartMacroRecording)
+                    watcherReference.get().setMacroRecording(true);
+                else if (command instanceof Command.StopMacroRecording)
+                    watcherReference.get().setMacroRecording(false);
+            }
+        };
+        ComboWatcher watcher = new ComboWatcher(commandRunner, null,
+                () -> new App("test.exe"), () -> now[0], Set.of(), Set.of(), false,
+                modeMap, configuration.initiallySetVariables(),
+                configuration.virtualKeys(), configuration.initiallyPressedVirtualKeys());
+        watcherReference.set(watcher);
+        watcher.setModeListeners(List.of(new ModeListener() {
+            @Override
+            public void modeChanged(Mode ignored) {
+            }
+
+            @Override
+            public void modeTimedOut() {
+            }
+        }));
+        watcher.modeChanged(modeMap.get(Mode.IDLE_MODE_NAME));
+
+        press(watcher, "q");
+        release(watcher, "q");
+        press(watcher, "q");
+        release(watcher, "q");
+        press(watcher, "q");
+        release(watcher, "q");
+        press(watcher, "w");
+
+        assertEquals(1, runCommands.stream()
+                .filter(Command.StartMacroRecording.class::isInstance).count());
+        assertEquals(1, runCommands.stream()
+                .filter(Command.StopMacroRecording.class::isInstance).count());
     }
 }

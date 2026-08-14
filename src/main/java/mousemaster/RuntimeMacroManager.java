@@ -112,13 +112,18 @@ public class RuntimeMacroManager {
     public synchronized void stopRecording() {
         if (recordingRegister == null)
             return;
-        macrosByRegister.put(recordingRegister, List.copyOf(recording));
-        logger.info("Recorded " + recording.size() + " input event(s) in runtime macro @" +
-                    recordingRegister);
+        if (recording.isEmpty()) {
+            logger.info("Discarded empty runtime macro recording @" + recordingRegister);
+        }
+        else {
+            macrosByRegister.put(recordingRegister, List.copyOf(recording));
+            logger.info("Recorded " + recording.size() +
+                        " input event(s) in runtime macro @" + recordingRegister);
+            persistenceDirty = true;
+        }
         recordingRegister = null;
         recording = null;
         lastRecordedInputTime = null;
-        persistenceDirty = true;
         recordingStateListener.accept(false);
     }
 

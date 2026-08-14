@@ -96,6 +96,46 @@ class RuntimeMacroManagerTest {
     }
 
     @Test
+    void emptyRecordingPreservesExistingMacro(@TempDir Path tempDir) {
+        MutableClock clock = new MutableClock();
+        Path storage = tempDir.resolve("mousemaster.macros");
+        RuntimeMacroManager manager = new RuntimeMacroManager(clock, storage);
+        List<RuntimeMacroManager.Input> replayed = new ArrayList<>();
+        Key register = Key.ofCharacter("q");
+
+        manager.startRecording("q", null);
+        manager.physicalMouseWheel(false, -120);
+        manager.stopRecording();
+        manager.flushPersistence();
+
+        manager.toggleRecording("q", register);
+        manager.physicalKeyEvent(new KeyEvent.ReleaseKeyEvent(clock.now(), register));
+        manager.toggleRecording("q", register);
+        manager.flushPersistence();
+
+        RuntimeMacroManager reloaded = new RuntimeMacroManager(clock, storage);
+        reloaded.replay("q");
+        reloaded.update(0, replayed::add);
+
+        assertEquals(List.of(new RuntimeMacroManager.MouseWheelInput(false, -120)),
+                replayed);
+    }
+
+    @Test
+    void emptyRecordingDoesNotCreateMacro() {
+        MutableClock clock = new MutableClock();
+        RuntimeMacroManager manager = new RuntimeMacroManager(clock);
+
+        Key register = Key.ofCharacter("q");
+        manager.toggleRecording("q", register);
+        manager.physicalKeyEvent(new KeyEvent.ReleaseKeyEvent(clock.now(), register));
+        manager.toggleRecording("q", register);
+
+        assertFalse(manager.recording());
+        assertFalse(manager.hasMacro("q"));
+    }
+
+    @Test
     void physicalAltEAbortsPlaybackAndReleasesHeldKeys() {
         MutableClock clock = new MutableClock();
         RuntimeMacroManager manager = new RuntimeMacroManager(clock);
