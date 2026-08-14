@@ -1280,7 +1280,9 @@ timing. Input continues to be recorded after Alt+E switches Mousemaster to idle 
 a macro can type or click in another application and then reactivate Mousemaster.
 Mouse-moving hint navigation is stored as its final pointer destination: replay moves
 directly there without reopening or searching the hint mesh. Time spent choosing the hint
-is omitted, while delays before entering and after leaving hint mode are preserved.
+is omitted, while delays before entering and after leaving hint mode are preserved. Hint
+keys and Backspace corrections are not replayed; only the final, non-undone selection is
+stored.
 Arbitrary physical pointer motion is not recorded.
 
 Replay starts the first recorded input immediately and preserves the delays between

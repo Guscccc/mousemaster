@@ -247,7 +247,7 @@ public class Mousemaster {
                 new HintManager(configuration.positionHistoryConfigurationByName(),
                         screenManager, mouseManager, platform.overlay(),
                         platform.uiAutomation(), platform.activeAppFinder());
-        hintManager.setHintMouseMoveListener(runtimeMacroManager::hintMouseMoved);
+        hintManager.setHintSelectionListener(runtimeMacroManager::hintSelected);
         commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
                 runtimeMacroManager);
         commandRunner.setInputStateUpdater(platform::runInputStateUpdate);

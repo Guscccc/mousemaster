@@ -15,11 +15,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -62,13 +65,14 @@ public class RuntimeMacroManager implements ModeListener {
     private Consumer<Boolean> replayingStateListener = replaying -> {};
     private boolean persistenceDirty;
     private boolean mouseHintMode;
+    private String currentModeName;
     private HintNavigation hintNavigation;
     private KeyEvent currentPhysicalKeyEvent;
 
     private static class HintNavigation {
         private final Instant startTime;
         private final Set<Key> pressedKeys = new HashSet<>();
-        private MouseMoveInput destination;
+        private final Deque<MouseMoveInput> selectedDestinations = new ArrayDeque<>();
 
         private HintNavigation(Instant startTime) {
             this.startTime = startTime;
@@ -238,17 +242,30 @@ public class RuntimeMacroManager implements ModeListener {
         lastRecordedInputTime = now;
     }
 
-    public synchronized void hintMouseMoved(int x, int y) {
+    public synchronized void hintSelected(int x, int y) {
         if (hintNavigation != null)
-            hintNavigation.destination = new MouseMoveInput(x, y);
+            hintNavigation.selectedDestinations.addLast(new MouseMoveInput(x, y));
     }
 
     @Override
     public synchronized void modeChanged(Mode newMode) {
-        mouseHintMode = newMode.hintMesh().enabled() &&
+        boolean newMouseHintMode = newMode.hintMesh().enabled() &&
                 newMode.hintMesh().mouseMovement() != HintMouseMovement.NO_MOVEMENT;
-        if (recordingRegister == null)
+        if (recordingRegister == null) {
+            mouseHintMode = newMouseHintMode;
+            currentModeName = newMode.name();
             return;
+        }
+        boolean backspaceUndoToPreviousHintMode = hintNavigation != null &&
+                mouseHintMode && newMouseHintMode &&
+                !Objects.equals(currentModeName, newMode.name()) &&
+                currentPhysicalKeyEvent != null && currentPhysicalKeyEvent.isPress() &&
+                currentPhysicalKeyEvent.key().equals(Key.backspace);
+        if (backspaceUndoToPreviousHintMode &&
+            !hintNavigation.selectedDestinations.isEmpty())
+            hintNavigation.selectedDestinations.removeLast();
+        mouseHintMode = newMouseHintMode;
+        currentModeName = newMode.name();
         if (mouseHintMode && hintNavigation == null)
             hintNavigation = new HintNavigation(clock.now());
         else if (!mouseHintMode)
@@ -267,10 +284,11 @@ public class RuntimeMacroManager implements ModeListener {
         hintNavigation = null;
         Instant endTime = clock.now();
         Duration navigationDuration = nonNegativeDuration(navigation.startTime, endTime);
-        if (navigation.destination != null) {
+        MouseMoveInput destination = navigation.selectedDestinations.peekLast();
+        if (destination != null) {
             Duration delay = lastRecordedInputTime == null ? Duration.ZERO :
                     nonNegativeDuration(lastRecordedInputTime, navigation.startTime);
-            recording.add(new RecordedInput(delay, navigation.destination));
+            recording.add(new RecordedInput(delay, destination));
             lastRecordedInputTime = endTime;
         }
         else if (lastRecordedInputTime != null) {

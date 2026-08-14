@@ -221,7 +221,7 @@ class RuntimeMacroManagerTest {
         KeyEvent selectionPress = new KeyEvent.PressKeyEvent(clock.now(),
                 Key.ofCharacter("a"));
         manager.beforePhysicalKeyEvent(selectionPress);
-        manager.hintMouseMoved(640, 480);
+        manager.hintSelected(640, 480);
         manager.modeChanged(idleMode);
         manager.physicalKeyEvent(selectionPress);
         KeyEvent selectionRelease = new KeyEvent.ReleaseKeyEvent(clock.now(),
@@ -252,6 +252,61 @@ class RuntimeMacroManagerTest {
                 RuntimeMacroManager.MouseButton.LEFT, true), replayed.get(2));
         assertFalse(replayed.stream().anyMatch(
                 input -> input instanceof RuntimeMacroManager.KeyInput));
+    }
+
+    @Test
+    void backspaceUndoRemovesCompletedHintStage() {
+        MutableClock clock = new MutableClock();
+        RuntimeMacroManager manager = new RuntimeMacroManager(clock);
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                        "idle-mode.to.hint1-mode=+f",
+                        "hint1-mode.to.hint2-mode=+a",
+                        "hint1-mode.hint.type=grid",
+                        "hint1-mode.hint.selection-keys=a b",
+                        "hint1-mode.hint.select=+a",
+                        "hint1-mode.hint.mouse-movement=mouse-follows-selected-hint",
+                        "hint2-mode.to.hint1-mode=+backspace",
+                        "hint2-mode.to.idle-mode=+esc",
+                        "hint2-mode.hint=hint1-mode.hint"),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        Mode idleMode = configuration.modeMap().get(Mode.IDLE_MODE_NAME);
+        Mode hint1Mode = configuration.modeMap().get("hint1-mode");
+        Mode hint2Mode = configuration.modeMap().get("hint2-mode");
+        manager.modeChanged(idleMode);
+        manager.startRecording("h", null);
+        manager.physicalMouseWheel(false, -120);
+
+        clock.advanceMillis(100);
+        manager.modeChanged(hint1Mode);
+        manager.hintSelected(320, 240);
+        manager.modeChanged(hint2Mode);
+
+        clock.advanceMillis(500);
+        KeyEvent backspacePress = new KeyEvent.PressKeyEvent(clock.now(), Key.backspace);
+        manager.beforePhysicalKeyEvent(backspacePress);
+        manager.modeChanged(hint1Mode);
+        manager.physicalKeyEvent(backspacePress);
+        KeyEvent backspaceRelease = new KeyEvent.ReleaseKeyEvent(clock.now(),
+                Key.backspace);
+        manager.beforePhysicalKeyEvent(backspaceRelease);
+        manager.physicalKeyEvent(backspaceRelease);
+
+        clock.advanceMillis(100);
+        KeyEvent escapePress = new KeyEvent.PressKeyEvent(clock.now(), Key.esc);
+        manager.beforePhysicalKeyEvent(escapePress);
+        manager.modeChanged(idleMode);
+        manager.physicalKeyEvent(escapePress);
+        KeyEvent escapeRelease = new KeyEvent.ReleaseKeyEvent(clock.now(), Key.esc);
+        manager.beforePhysicalKeyEvent(escapeRelease);
+        manager.physicalKeyEvent(escapeRelease);
+        manager.stopRecording();
+
+        List<RuntimeMacroManager.Input> replayed = new ArrayList<>();
+        manager.replay("h");
+        manager.update(0, replayed::add);
+
+        assertEquals(List.of(new RuntimeMacroManager.MouseWheelInput(false, -120)),
+                replayed);
     }
 
     @Test

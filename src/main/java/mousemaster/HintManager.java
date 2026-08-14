@@ -49,7 +49,7 @@ public class HintManager implements ModeListener, MousePositionListener {
     }
 
     private boolean lastHintCommandSupercedesOtherCommands;
-    private BiConsumer<Integer, Integer> hintMouseMoveListener = (x, y) -> {};
+    private BiConsumer<Integer, Integer> hintSelectionListener = (x, y) -> {};
 
     private record PendingUiHintQuery(
             Future<List<UiElement>> future,
@@ -97,8 +97,8 @@ public class HintManager implements ModeListener, MousePositionListener {
         this.modeController = modeController;
     }
 
-    public void setHintMouseMoveListener(BiConsumer<Integer, Integer> listener) {
-        hintMouseMoveListener = listener;
+    public void setHintSelectionListener(BiConsumer<Integer, Integer> listener) {
+        hintSelectionListener = listener;
     }
 
     private static final int maxHintMeshVariantBranchCount = 12;
@@ -1369,6 +1369,7 @@ public class HintManager implements ModeListener, MousePositionListener {
             lastSelectedHintCell = pendingSelectedCell;
              if (hintMeshConfiguration.mouseMovement() != HintMouseMovement.NO_MOVEMENT) {
                  moveMouse(new Point(exactMatchHint.centerX(), exactMatchHint.centerY()));
+                 hintSelectionListener.accept(mouseX, mouseY);
              }
             finalizeHintSelection(exactMatchHint, newSelectedKeySequence);
         }
@@ -1418,7 +1419,6 @@ public class HintManager implements ModeListener, MousePositionListener {
         }
         logger.debug("Moving mouse to (" + mouseX + ", " + mouseY + ")");
         mouseManager.moveTo(mouseX, mouseY);
-        hintMouseMoveListener.accept(mouseX, mouseY);
     }
 
     private void finalizeHintSelection(Hint hint, List<Key> newSelectedKeySequence) {
