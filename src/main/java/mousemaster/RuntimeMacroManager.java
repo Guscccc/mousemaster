@@ -24,22 +24,25 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /** Records physical input and replays it through the normal input path. */
-public class RuntimeMacroManager {
+public class RuntimeMacroManager implements ModeListener {
 
     private static final Logger logger =
             LoggerFactory.getLogger(RuntimeMacroManager.class);
     private static final int FILE_MAGIC = 0x4D4D4143; // MMAC
-    private static final int FILE_VERSION = 1;
+    private static final int FILE_VERSION = 2;
 
     public enum MouseButton { LEFT, MIDDLE, RIGHT }
 
-    public sealed interface Input permits KeyInput, MouseButtonInput, MouseWheelInput {}
+    public sealed interface Input permits KeyInput, MouseButtonInput, MouseWheelInput,
+            MouseMoveInput {}
 
     public record KeyInput(Key key, boolean press) implements Input {}
 
     public record MouseButtonInput(MouseButton button, boolean press) implements Input {}
 
     public record MouseWheelInput(boolean horizontal, int delta) implements Input {}
+
+    public record MouseMoveInput(int x, int y) implements Input {}
 
     record RecordedInput(Duration delay, Input input) {}
 
@@ -58,6 +61,19 @@ public class RuntimeMacroManager {
     private Consumer<Boolean> recordingStateListener = recording -> {};
     private Consumer<Boolean> replayingStateListener = replaying -> {};
     private boolean persistenceDirty;
+    private boolean mouseHintMode;
+    private HintNavigation hintNavigation;
+    private KeyEvent currentPhysicalKeyEvent;
+
+    private static class HintNavigation {
+        private final Instant startTime;
+        private final Set<Key> pressedKeys = new HashSet<>();
+        private MouseMoveInput destination;
+
+        private HintNavigation(Instant startTime) {
+            this.startTime = startTime;
+        }
+    }
 
     private static class Playback {
         private final String register;
@@ -103,6 +119,7 @@ public class RuntimeMacroManager {
         recordingRegister = register;
         recording = new ArrayList<>();
         lastRecordedInputTime = null;
+        hintNavigation = mouseHintMode ? new HintNavigation(clock.now()) : null;
         if (controlKey != null)
             suppressedControlKeys.add(controlKey);
         recordingStateListener.accept(true);
@@ -112,6 +129,7 @@ public class RuntimeMacroManager {
     public synchronized void stopRecording() {
         if (recordingRegister == null)
             return;
+        finishHintNavigation();
         if (recording.isEmpty()) {
             logger.info("Discarded empty runtime macro recording @" + recordingRegister);
         }
@@ -136,6 +154,7 @@ public class RuntimeMacroManager {
 
     /** Called before a physical key goes through combo processing. */
     public synchronized boolean beforePhysicalKeyEvent(KeyEvent event) {
+        currentPhysicalKeyEvent = recordingRegister == null ? null : event;
         if (event.isPress())
             physicallyPressedKeys.add(event.key());
         else
@@ -158,12 +177,18 @@ public class RuntimeMacroManager {
 
     /** Called after a physical key has gone through normal combo processing. */
     public synchronized void physicalKeyEvent(KeyEvent event) {
-        if (suppressedControlKeys.contains(event.key())) {
-            if (event.isRelease())
-                suppressedControlKeys.remove(event.key());
-            return;
+        try {
+            if (suppressedControlKeys.contains(event.key())) {
+                if (event.isRelease())
+                    suppressedControlKeys.remove(event.key());
+                return;
+            }
+            recordInput(new KeyInput(event.key(), event.isPress()));
         }
-        recordInput(new KeyInput(event.key(), event.isPress()));
+        finally {
+            if (event.equals(currentPhysicalKeyEvent))
+                currentPhysicalKeyEvent = null;
+        }
     }
 
     public synchronized void physicalMouseButton(MouseButton button, boolean press) {
@@ -174,9 +199,11 @@ public class RuntimeMacroManager {
         recordInput(new MouseWheelInput(horizontal, delta));
     }
 
-    private enum PlaybackBreaker { NONE, ALT_E, CTRL_C }
+    private enum PlaybackBreaker { NONE, ALT_E, CTRL_C, ESC }
 
     private PlaybackBreaker physicalPlaybackBreaker(Key key) {
+        if (key.equals(Key.esc))
+            return PlaybackBreaker.ESC;
         boolean altE = key.equals(Key.ofCharacter("e")) &&
                        (physicallyPressedKeys.contains(Key.leftalt) ||
                         physicallyPressedKeys.contains(Key.rightalt));
@@ -193,6 +220,15 @@ public class RuntimeMacroManager {
     private void recordInput(Input input) {
         if (recordingRegister == null)
             return;
+        if (hintNavigation != null) {
+            if (input instanceof KeyInput(Key key, boolean press)) {
+                if (press)
+                    hintNavigation.pressedKeys.add(key);
+                else
+                    hintNavigation.pressedKeys.remove(key);
+            }
+            return;
+        }
         Instant now = clock.now();
         Duration delay = lastRecordedInputTime == null ? Duration.ZERO :
                 Duration.between(lastRecordedInputTime, now);
@@ -200,6 +236,56 @@ public class RuntimeMacroManager {
             delay = Duration.ZERO;
         recording.add(new RecordedInput(delay, input));
         lastRecordedInputTime = now;
+    }
+
+    public synchronized void hintMouseMoved(int x, int y) {
+        if (hintNavigation != null)
+            hintNavigation.destination = new MouseMoveInput(x, y);
+    }
+
+    @Override
+    public synchronized void modeChanged(Mode newMode) {
+        mouseHintMode = newMode.hintMesh().enabled() &&
+                newMode.hintMesh().mouseMovement() != HintMouseMovement.NO_MOVEMENT;
+        if (recordingRegister == null)
+            return;
+        if (mouseHintMode && hintNavigation == null)
+            hintNavigation = new HintNavigation(clock.now());
+        else if (!mouseHintMode)
+            finishHintNavigation();
+    }
+
+    @Override
+    public void modeTimedOut() {
+        // ModeController also broadcasts the destination mode through modeChanged.
+    }
+
+    private void finishHintNavigation() {
+        if (hintNavigation == null)
+            return;
+        HintNavigation navigation = hintNavigation;
+        hintNavigation = null;
+        Instant endTime = clock.now();
+        Duration navigationDuration = nonNegativeDuration(navigation.startTime, endTime);
+        if (navigation.destination != null) {
+            Duration delay = lastRecordedInputTime == null ? Duration.ZERO :
+                    nonNegativeDuration(lastRecordedInputTime, navigation.startTime);
+            recording.add(new RecordedInput(delay, navigation.destination));
+            lastRecordedInputTime = endTime;
+        }
+        else if (lastRecordedInputTime != null) {
+            // Move the virtual recording clock forward by the omitted interval so
+            // the next delay retains time outside hints but excludes time inside.
+            lastRecordedInputTime = lastRecordedInputTime.plus(navigationDuration);
+        }
+        suppressedControlKeys.addAll(navigation.pressedKeys);
+        if (currentPhysicalKeyEvent != null && currentPhysicalKeyEvent.isPress())
+            suppressedControlKeys.add(currentPhysicalKeyEvent.key());
+    }
+
+    private static Duration nonNegativeDuration(Instant begin, Instant end) {
+        Duration duration = Duration.between(begin, end);
+        return duration.isNegative() ? Duration.ZERO : duration;
     }
 
     public synchronized void replay(String register) {
@@ -297,6 +383,7 @@ public class RuntimeMacroManager {
                 else playback.pressedButtons.remove(button);
             }
             case MouseWheelInput ignored -> { }
+            case MouseMoveInput ignored -> { }
         }
     }
 
@@ -369,7 +456,7 @@ public class RuntimeMacroManager {
             if (input.readInt() != FILE_MAGIC)
                 throw new IOException("Invalid macro file header");
             int version = input.readInt();
-            if (version != FILE_VERSION)
+            if (version < 1 || version > FILE_VERSION)
                 throw new IOException("Unsupported macro file version " + version);
             int registerCount = input.readInt();
             for (int registerIndex = 0; registerIndex < registerCount; registerIndex++) {
@@ -410,6 +497,11 @@ public class RuntimeMacroManager {
                 output.writeBoolean(horizontal);
                 output.writeInt(delta);
             }
+            case MouseMoveInput(int x, int y) -> {
+                output.writeByte(4);
+                output.writeInt(x);
+                output.writeInt(y);
+            }
         }
     }
 
@@ -425,6 +517,7 @@ public class RuntimeMacroManager {
                         input.readBoolean());
             }
             case 3 -> new MouseWheelInput(input.readBoolean(), input.readInt());
+            case 4 -> new MouseMoveInput(input.readInt(), input.readInt());
             default -> throw new IOException("Invalid runtime macro input type");
         };
         return new RecordedInput(delay, recordedInput);

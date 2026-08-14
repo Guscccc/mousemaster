@@ -428,6 +428,8 @@ public class WindowsPlatform implements Platform {
                     else
                         mouse.wheelVerticallyBy(delta < 0, Math.abs(delta));
                 }
+                case RuntimeMacroManager.MouseMoveInput(int x, int y) ->
+                        mouseManager.moveTo(x, y);
             }
         });
     }

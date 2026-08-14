@@ -247,6 +247,7 @@ public class Mousemaster {
                 new HintManager(configuration.positionHistoryConfigurationByName(),
                         screenManager, mouseManager, platform.overlay(),
                         platform.uiAutomation(), platform.activeAppFinder());
+        hintManager.setHintMouseMoveListener(runtimeMacroManager::hintMouseMoved);
         commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
                 runtimeMacroManager);
         commandRunner.setInputStateUpdater(platform::runInputStateUpdate);
@@ -288,7 +289,7 @@ public class Mousemaster {
         // lastSelectedHintPoint() which is updated by HintManager#modeChanged.
         comboWatcher.setModeListeners(
                 List.of(platform, mouseManager, indicatorManager, gridManager,
-                        hintManager, zoomManager));
+                        runtimeMacroManager, hintManager, zoomManager));
         modeController =
                 new ModeController(configuration.modeMap(), mouseManager, mouseState,
                         keyboardState,

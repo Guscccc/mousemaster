@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 public class HintManager implements ModeListener, MousePositionListener {
@@ -48,6 +49,7 @@ public class HintManager implements ModeListener, MousePositionListener {
     }
 
     private boolean lastHintCommandSupercedesOtherCommands;
+    private BiConsumer<Integer, Integer> hintMouseMoveListener = (x, y) -> {};
 
     private record PendingUiHintQuery(
             Future<List<UiElement>> future,
@@ -93,6 +95,10 @@ public class HintManager implements ModeListener, MousePositionListener {
 
     public void setModeController(ModeController modeController) {
         this.modeController = modeController;
+    }
+
+    public void setHintMouseMoveListener(BiConsumer<Integer, Integer> listener) {
+        hintMouseMoveListener = listener;
     }
 
     private static final int maxHintMeshVariantBranchCount = 12;
@@ -1412,6 +1418,7 @@ public class HintManager implements ModeListener, MousePositionListener {
         }
         logger.debug("Moving mouse to (" + mouseX + ", " + mouseY + ")");
         mouseManager.moveTo(mouseX, mouseY);
+        hintMouseMoveListener.accept(mouseX, mouseY);
     }
 
     private void finalizeHintSelection(Hint hint, List<Key> newSelectedKeySequence) {

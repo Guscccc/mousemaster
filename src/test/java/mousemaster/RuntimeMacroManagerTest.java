@@ -162,6 +162,99 @@ class RuntimeMacroManagerTest {
     }
 
     @Test
+    void physicalEscapeAbortsPlaybackAndReleasesHeldKeys() {
+        MutableClock clock = new MutableClock();
+        RuntimeMacroManager manager = new RuntimeMacroManager(clock);
+        List<RuntimeMacroManager.Input> replayed = new ArrayList<>();
+
+        manager.startRecording("a", null);
+        manager.physicalKeyEvent(new KeyEvent.PressKeyEvent(clock.now(),
+                Key.ofCharacter("x")));
+        clock.advanceMillis(1000);
+        manager.physicalKeyEvent(new KeyEvent.ReleaseKeyEvent(clock.now(),
+                Key.ofCharacter("x")));
+        manager.stopRecording();
+        manager.replay("a");
+        manager.update(0, replayed::add);
+        KeyEvent escape = new KeyEvent.PressKeyEvent(clock.now(), Key.esc);
+
+        assertFalse(manager.beforePhysicalKeyEvent(escape));
+        manager.physicalKeyEvent(escape);
+        manager.update(0, replayed::add);
+
+        assertFalse(manager.replaying());
+        assertEquals(new RuntimeMacroManager.KeyInput(Key.ofCharacter("x"), false),
+                replayed.getLast());
+    }
+
+    @Test
+    void hintNavigationReplaysAsDirectMoveWithoutHintDelay(@TempDir Path tempDir) {
+        MutableClock clock = new MutableClock();
+        Path storage = tempDir.resolve("mousemaster.macros");
+        RuntimeMacroManager manager = new RuntimeMacroManager(clock, storage);
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                        "idle-mode.to.hint-mode=+f",
+                        "hint-mode.to.idle-mode=+a",
+                        "hint-mode.hint.type=grid",
+                        "hint-mode.hint.selection-keys=a b",
+                        "hint-mode.hint.select=+a",
+                        "hint-mode.hint.mouse-movement=mouse-follows-selected-hint"),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        Mode idleMode = configuration.modeMap().get(Mode.IDLE_MODE_NAME);
+        Mode hintMode = configuration.modeMap().get("hint-mode");
+        manager.modeChanged(idleMode);
+        manager.startRecording("h", null);
+        manager.physicalMouseWheel(false, -120);
+
+        clock.advanceMillis(200);
+        KeyEvent fPress = new KeyEvent.PressKeyEvent(clock.now(),
+                Key.ofCharacter("f"));
+        manager.beforePhysicalKeyEvent(fPress);
+        manager.modeChanged(hintMode);
+        manager.physicalKeyEvent(fPress);
+        KeyEvent fRelease = new KeyEvent.ReleaseKeyEvent(clock.now(),
+                Key.ofCharacter("f"));
+        manager.beforePhysicalKeyEvent(fRelease);
+        manager.physicalKeyEvent(fRelease);
+
+        clock.advanceMillis(1000);
+        KeyEvent selectionPress = new KeyEvent.PressKeyEvent(clock.now(),
+                Key.ofCharacter("a"));
+        manager.beforePhysicalKeyEvent(selectionPress);
+        manager.hintMouseMoved(640, 480);
+        manager.modeChanged(idleMode);
+        manager.physicalKeyEvent(selectionPress);
+        KeyEvent selectionRelease = new KeyEvent.ReleaseKeyEvent(clock.now(),
+                Key.ofCharacter("a"));
+        manager.beforePhysicalKeyEvent(selectionRelease);
+        manager.physicalKeyEvent(selectionRelease);
+
+        clock.advanceMillis(300);
+        manager.physicalMouseButton(RuntimeMacroManager.MouseButton.LEFT, true);
+        manager.stopRecording();
+        manager.flushPersistence();
+
+        RuntimeMacroManager reloaded = new RuntimeMacroManager(clock, storage);
+        List<RuntimeMacroManager.Input> replayed = new ArrayList<>();
+        reloaded.replay("h");
+        reloaded.update(0, replayed::add);
+        assertEquals(List.of(new RuntimeMacroManager.MouseWheelInput(false, -120)),
+                replayed);
+        reloaded.update(0.199, replayed::add);
+        assertEquals(1, replayed.size());
+        reloaded.update(0.001, replayed::add);
+        assertEquals(new RuntimeMacroManager.MouseMoveInput(640, 480),
+                replayed.getLast());
+        reloaded.update(0.299, replayed::add);
+        assertEquals(2, replayed.size());
+        reloaded.update(0.001, replayed::add);
+        assertEquals(new RuntimeMacroManager.MouseButtonInput(
+                RuntimeMacroManager.MouseButton.LEFT, true), replayed.get(2));
+        assertFalse(replayed.stream().anyMatch(
+                input -> input instanceof RuntimeMacroManager.KeyInput));
+    }
+
+    @Test
     void macrosPersistAcrossManagerRestarts(@TempDir Path tempDir) {
         MutableClock clock = new MutableClock();
         Path storage = tempDir.resolve("mousemaster.macros");

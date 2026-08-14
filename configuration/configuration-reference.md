@@ -1278,17 +1278,20 @@ normal-mode.replay-macro.browser=+f12
 Recording stores physical keyboard input, mouse button actions, wheel input, and their
 timing. Input continues to be recorded after Alt+E switches Mousemaster to idle mode, so
 a macro can type or click in another application and then reactivate Mousemaster.
-Arbitrary physical pointer motion is not recorded; use Mousemaster movement or hint
-commands when a macro needs to position the pointer.
+Mouse-moving hint navigation is stored as its final pointer destination: replay moves
+directly there without reopening or searching the hint mesh. Time spent choosing the hint
+is omitted, while delays before entering and after leaving hint mode are preserved.
+Arbitrary physical pointer motion is not recorded.
 
 Replay starts the first recorded input immediately and preserves the delays between
 subsequent inputs. Time spent deciding what to do after starting a recording is not
 replayed.
 
-During replay, physical Alt+E stops replay and performs its usual mode toggle. Physical
-Ctrl+C also stops replay. Replayed Alt+E and Ctrl+C are tagged as Mousemaster-generated,
-so they do not stop their own replay. `break-macro` also stops both configured macro
-playback and recorded macro playback.
+During replay, physical Escape, Alt+E, or Ctrl+C stops replay. Alt+E and Escape continue
+through normal Mousemaster processing; Ctrl+C is consumed as a dedicated emergency
+breaker. Replayed breaker keys are tagged as Mousemaster-generated, so they do not stop
+their own replay. `break-macro` also stops both configured macro playback and recorded
+macro playback.
 
 During recording and replay, the pointer keeps its normal mouse-state shape, color,
 outlines, and configured label. A separate badge outside the pointer reads
