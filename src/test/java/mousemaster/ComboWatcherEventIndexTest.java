@@ -121,6 +121,30 @@ class ComboWatcherEventIndexTest {
     }
 
     @Test
+    void replayRegisterSelectionBreaksStaleRecordingPrefix() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(List.of(
+                "key-alias.macroregister.us-qwerty=q w",
+                "idle-mode.start-macro-recording=+q -q +macroregister",
+                "idle-mode.replay-macro=+r -r +macroregister"), runCommands);
+
+        press(watcher, "r");
+        release(watcher, "r");
+        PressKeyEventProcessingSet replaySelection = press(watcher, "q");
+
+        assertTrue(runCommands.contains(new Command.ReplayMacroFromKey()));
+        assertTrue(replaySelection.isComboPreparationBreaker());
+
+        // KeyboardManager resets the watcher for a breaker and does not feed it
+        // the selector release. The first replayed register-like key must then
+        // start from a clean combo preparation.
+        watcher.reset(Key.ofCharacter("q"));
+        press(watcher, "w");
+
+        assertFalse(runCommands.contains(new Command.StartMacroRecording()));
+    }
+
+    @Test
     void stoppingMacroRecordingDoesNotStartAnotherRegisterSelection() {
         Configuration configuration = ConfigurationParser.parse(List.of(
                         "key-alias.macroregister.us-qwerty=q w",

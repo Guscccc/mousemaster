@@ -1018,8 +1018,9 @@ public class ComboWatcher {
                 if (partOfComboSequence) {
                     boolean comboPreparationBreaker = entry.getValue()
                                                            .stream()
-                                                           .anyMatch(
-                                                                   Command.BreakComboPreparation.class::isInstance);
+                                                           .anyMatch(command ->
+                                                                   command instanceof Command.BreakComboPreparation ||
+                                                                   command instanceof Command.ReplayMacroFromKey);
                     PressKeyEventProcessing processing =
                             PressKeyEventProcessing.partOfComboSequence(mustBeEaten,
                                     preparationComplete && !lastMoveIsWaitingMove && !lastMoveSetIsWait,

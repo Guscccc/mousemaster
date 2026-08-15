@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class WindowsPlatform implements Platform {
 
     private static final Logger logger = LoggerFactory.getLogger(WindowsPlatform.class);
-    private static final int ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000;
+    private static final int HIGH_PRIORITY_CLASS = 0x00000080;
     private static final int THREAD_PRIORITY_HIGHEST = 2;
     private static final int WM_SETTINGCHANGE = 0x001A;
     private static final int WM_DISPLAYCHANGE = 0x007E;
@@ -71,6 +71,7 @@ public class WindowsPlatform implements Platform {
     private final Queue<FutureTask<Void>> inputStateUpdates =
             new ConcurrentLinkedQueue<>();
     private final AtomicLong latestMousePosition = new AtomicLong(NO_MOUSE_POSITION);
+    private final AtomicLong pendingSlowKeyboardHookNanos = new AtomicLong();
     private WinDef.POINT lastMousePosition;
     /**
      * Keep a reference of the Windows callback.
@@ -122,6 +123,11 @@ public class WindowsPlatform implements Platform {
     public void update(double delta) {
         if (killProcessRequested)
             killProcess(0);
+        long slowKeyboardHookNanos = pendingSlowKeyboardHookNanos.getAndSet(0);
+        if (slowKeyboardHookNanos != 0)
+            // Console/file I/O must not extend the low-level hook callback.
+            logger.warn("Keyboard hook callback took " +
+                        slowKeyboardHookNanos / 1_000_000 + "ms");
         killProcessIfConsoleIsGone(delta);
         overlay.setWaitForZoomBeforeRepainting(false);
         runInputStateUpdate(() -> {
@@ -352,8 +358,10 @@ public class WindowsPlatform implements Platform {
             WinUser.MSG hookMessage = new WinUser.MSG();
             while (User32.INSTANCE.GetMessage(hookMessage, null, 0, 0) > 0) {
                 if (hookMessage.message == WM_RUN_INPUT_STATE_UPDATE) {
-                    for (FutureTask<Void> task;
-                         (task = inputStateUpdates.poll()) != null;)
+                    // Each task owns one posted message. Return to GetMessage after
+                    // each task so Windows can dispatch sent low-level hook calls.
+                    FutureTask<Void> task = inputStateUpdates.poll();
+                    if (task != null)
                         task.run();
                     continue;
                 }
@@ -438,7 +446,7 @@ public class WindowsPlatform implements Platform {
         Thread.currentThread().setPriority(Thread.MAX_PRIORITY);
         if (!ExtendedKernel32.INSTANCE.SetPriorityClass(
                 ExtendedKernel32.INSTANCE.GetCurrentProcess(),
-                ABOVE_NORMAL_PRIORITY_CLASS))
+                HIGH_PRIORITY_CLASS))
             logger.warn("Unable to raise Mousemaster process priority");
         configureCurrentThreadPriority();
     }
@@ -688,8 +696,7 @@ public class WindowsPlatform implements Platform {
             clock.keyboardHookEventHandled();
             long durationNanos = System.nanoTime() - callbackStartNanos;
             if (durationNanos >= SLOW_KEYBOARD_HOOK_NANOS)
-                logger.warn("Keyboard hook callback took " +
-                            durationNanos / 1_000_000 + "ms");
+                pendingSlowKeyboardHookNanos.set(durationNanos);
         }
     }
 
