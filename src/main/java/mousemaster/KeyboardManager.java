@@ -89,6 +89,20 @@ public class KeyboardManager {
         return !currentlyPressedKeys.isEmpty();
     }
 
+    public boolean isPressedUnhandledKey(Key key) {
+        PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
+        return processingSet != null && !processingSet.handled();
+    }
+
+    public boolean forgetPressedUnhandledKey(Key key) {
+        PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
+        if (processingSet == null || processingSet.handled())
+            return false;
+        currentlyPressedKeys.remove(key);
+        macroPlayer.keyReleasedNotEaten(key);
+        return true;
+    }
+
     public void reset() {
         regurgitatePressedKeys();
         currentlyPressedKeys.clear();

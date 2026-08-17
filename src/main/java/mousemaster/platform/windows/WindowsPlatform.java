@@ -39,6 +39,7 @@ public class WindowsPlatform implements Platform {
     private static final int WM_RUN_INPUT_STATE_UPDATE = 0x8000 + 0x4D;
     private static final long NO_MOUSE_POSITION = Long.MIN_VALUE;
     private static final long SLOW_KEYBOARD_HOOK_NANOS = 50_000_000L;
+    private static final long INJECTED_UNHANDLED_KEY_TIMEOUT_NANOS = 2_000_000_000L;
 
     private final boolean keyRegurgitationEnabled;
     private final boolean ignoreInjectedEvents;
@@ -95,6 +96,7 @@ public class WindowsPlatform implements Platform {
     private final List<ReentrantKeyEvent> reentrantKeyEvents = new ArrayList<>();
     private Set<Key> extendedKeys = new HashSet<>();
     private final Set<Key> keysPressedInHook = new HashSet<>();
+    private final Map<Key, Long> injectedUnhandledKeys = new HashMap<>();
     private Mode currentMode;
     private double stuckKeyCheckTimer;
     private ExtendedKernel32.PhandlerRoutine consoleCtrlHandler;
@@ -132,6 +134,7 @@ public class WindowsPlatform implements Platform {
         overlay.setWaitForZoomBeforeRepainting(false);
         runInputStateUpdate(() -> {
             keyboard.update(delta);
+            recoverStaleInjectedUnhandledKeys();
             sanityCheckCurrentlyPressedKeys(delta);
         });
         enforceWindowsTopmostTimer -= delta;
@@ -800,23 +803,29 @@ public class WindowsPlatform implements Platform {
                             }
                             else {
                                 if (keyEvent != null) {
+                                    if (!injected && keyEvent.isPress())
+                                        recoverStaleInjectedUnhandledKeys();
                                     boolean playbackBreakerEaten = runtimeMacroManager != null &&
                                             runtimeMacroManager.beforePhysicalKeyEvent(keyEvent);
                                     if (playbackBreakerEaten) {
                                         eaten = true;
                                         break;
                                     }
-                                        if (processKeyEvent(keyEvent, info.flags, altgrLeftctrl)) {
-                                            // Track if the real VK_RMENU press was eaten by the hook.
-                                            // If it wasn't (hook timeout from slow rendering),
-                                            // we must not eat the VK_RMENU release later.
-                                            if (!altgrLeftctrl && keyEvent.isPress() &&
-                                                keyEvent.key().equals(Key.rightalt))
-                                                altgrRightaltPressEaten = true;
-                                            eaten = true;
-                                        }
-                                        if (runtimeMacroManager != null)
-                                            runtimeMacroManager.physicalKeyEvent(keyEvent);
+                                    boolean processEaten = processKeyEvent(keyEvent,
+                                            info.flags, altgrLeftctrl);
+                                    if (processEaten) {
+                                        // Track if the real VK_RMENU press was eaten by the hook.
+                                        // If it wasn't (hook timeout from slow rendering),
+                                        // we must not eat the VK_RMENU release later.
+                                        if (!altgrLeftctrl && keyEvent.isPress() &&
+                                            keyEvent.key().equals(Key.rightalt))
+                                            altgrRightaltPressEaten = true;
+                                        eaten = true;
+                                    }
+                                    trackInjectedUnhandledKey(keyEvent, injected,
+                                            mousemasterInjected, processEaten);
+                                    if (runtimeMacroManager != null)
+                                        runtimeMacroManager.physicalKeyEvent(keyEvent);
                                 }
                             }
                             break;
@@ -869,6 +878,40 @@ public class WindowsPlatform implements Platform {
                     key -> new AtomicReference<>(0d)).set(0d);
         else
             currentlyPressedNotEatenKeys.remove(keyEvent.key());
+    }
+
+    private void trackInjectedUnhandledKey(KeyEvent keyEvent, boolean injected,
+                                           boolean mousemasterInjected,
+                                           boolean eventEaten) {
+        if (keyEvent.isRelease()) {
+            injectedUnhandledKeys.remove(keyEvent.key());
+        }
+        else if (injected && !mousemasterInjected && !eventEaten &&
+                 keyboardManager.isPressedUnhandledKey(keyEvent.key())) {
+            injectedUnhandledKeys.putIfAbsent(keyEvent.key(), System.nanoTime());
+        }
+    }
+
+    private void recoverStaleInjectedUnhandledKeys() {
+        if (injectedUnhandledKeys.isEmpty())
+            return;
+        long now = System.nanoTime();
+        Set<Key> staleKeys = new HashSet<>();
+        for (Map.Entry<Key, Long> entry : injectedUnhandledKeys.entrySet()) {
+            Key key = entry.getKey();
+            WindowsVirtualKey virtualKey = WindowsVirtualKey.windowsVirtualKeyFromKey(
+                    key, keyboard.activeKeyboardLayout);
+            boolean expired = now - entry.getValue() >=
+                              INJECTED_UNHANDLED_KEY_TIMEOUT_NANOS;
+            if (virtualKey == null || expired ||
+                (User32.INSTANCE.GetAsyncKeyState(virtualKey.virtualKeyCode) & 0x8000) == 0)
+                staleKeys.add(key);
+        }
+        for (Key staleKey : staleKeys) {
+            injectedUnhandledKeys.remove(staleKey);
+            currentlyPressedNotEatenKeys.remove(staleKey);
+            keyboardManager.forgetPressedUnhandledKey(staleKey);
+        }
     }
 
     private KeyEvent buildKeyEvent(WinUser.KBDLLHOOKSTRUCT info, WinDef.WPARAM wParam,
