@@ -465,6 +465,14 @@ public final class HintMeshRenderer {
                 " screens in " + (long) ((System.nanoTime() - before) / 1e6) + "ms");
     }
 
+    record PixmapSourceRect(double x, double y, double width, double height) {}
+
+    static PixmapSourceRect backingPixelRect(int x, int y, int width, int height,
+                                             double devicePixelRatio) {
+        return new PixmapSourceRect(x * devicePixelRatio, y * devicePixelRatio,
+                width * devicePixelRatio, height * devicePixelRatio);
+    }
+
     private class ClearBackgroundQLabel extends QLabel {
         private QColor clearColor = new QColor(0, 0, 0, 0);
         /** Crop region, clipped in paintEvent instead of via setMask (which recomposites the whole
@@ -520,7 +528,19 @@ public final class HintMeshRenderer {
                 QRect drawRegion = crop.intersected(event.rect());
                 if (!drawRegion.isEmpty()) {
                     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver);
-                    painter.drawPixmap(drawRegion, pixmap(), drawRegion);
+                    // The painter and label use logical coordinates, but a Retina pixmap's
+                    // source rectangle is in backing pixels. Reusing drawRegion as the source
+                    // samples only its top-left half and enlarges it 2x during drill/undo crops.
+                    double pixmapScale = pixmap().devicePixelRatio();
+                    QRectF target = new QRectF(drawRegion);
+                    PixmapSourceRect sourcePixels = backingPixelRect(drawRegion.x(),
+                            drawRegion.y(), drawRegion.width(), drawRegion.height(),
+                            pixmapScale);
+                    QRectF source = new QRectF(sourcePixels.x(), sourcePixels.y(),
+                            sourcePixels.width(), sourcePixels.height());
+                    painter.drawPixmap(target, pixmap(), source);
+                    target.dispose();
+                    source.dispose();
                 }
                 drawRegion.dispose();
                 painter.end();
