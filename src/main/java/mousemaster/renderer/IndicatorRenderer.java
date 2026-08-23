@@ -66,6 +66,15 @@ public final class IndicatorRenderer {
         return currentIndicator;
     }
 
+    /**
+     * Windows disables Qt high-DPI geometry, so configured sizes need the display scale.
+     * On macOS QWidget geometry is already in logical points; MacosScreens.scale() is only
+     * the Retina backing-pixel ratio, and applying it here makes the indicator twice as big.
+     */
+    static double qtGeometryScale(Screen screen) {
+        return Os.macos ? 1d : screen.scale();
+    }
+
     private int indicatorSize(Indicator indicator, double screenScale) {
         return (int) Math.floor(indicator.size() * screenScale);
     }
@@ -124,7 +133,7 @@ public final class IndicatorRenderer {
         // Position the (hidden) window before showIndicator shows it.
         if (created || sizeOrShadowOrPositionChanged)
             reposition(indicator, mouseRectangle, cursorVisualCenter, activeScreen, zoom);
-        double shadowScale = activeScreen.scale();
+        double shadowScale = qtGeometryScale(activeScreen);
         showIndicator(indicator, applyShadow, shadowScale, wasShowing,
                 fadeAnimationEnabled, fadeAnimationDuration, allowFade);
     }
@@ -137,8 +146,8 @@ public final class IndicatorRenderer {
 
     private void reposition(Indicator indicator, Rectangle mouseRectangle,
                             Point cursorVisualCenter, Screen activeScreen, Zoom zoom) {
-        double screenScale = activeScreen.scale();
-        // Screen pixels: the configured size does not change with the zoom. Only the
+        double screenScale = qtGeometryScale(activeScreen);
+        // Desktop units: the configured size does not change with the zoom. Only the
         // position does, because the cursor it marks is a desktop point.
         int size = indicatorSize(indicator, screenScale);
         int outlinePadding = indicatorOutlinePadding(indicator, screenScale);
