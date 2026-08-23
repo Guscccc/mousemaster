@@ -15,7 +15,10 @@ import mousemaster.MouseManager;
 import mousemaster.MousePositionListener;
 import mousemaster.Platform;
 import mousemaster.QtManager;
+import mousemaster.ResolvedKeyMacroMove;
+import mousemaster.RuntimeMacroManager;
 import mousemaster.ZoomManager;
+import mousemaster.MacroMoveDestination;
 import mousemaster.platform.ActiveAppFinder;
 import mousemaster.platform.Console;
 import mousemaster.platform.KeyboardController;
@@ -68,6 +71,8 @@ public class MacosPlatform implements Platform {
             new LinkedBlockingDeque<>();
     private record QueuedKeyEvent(KeyEvent event, CompletableFuture<Boolean> eaten) {}
     private KeyboardManager keyboardManager;
+    private RuntimeMacroManager runtimeMacroManager;
+    private MouseManager mouseManager;
     private List<MousePositionListener> mousePositionListeners;
     private ModeMap modeMap;
     private ZoomManager zoomManager;
@@ -109,12 +114,20 @@ public class MacosPlatform implements Platform {
         if (killProcessRequested)
             killProcess(0);
         for (QueuedKeyEvent queued; (queued = keyEventQueue.poll()) != null;) {
-            if (queued.eaten() != null)
+            boolean physical = queued.eaten() != null;
+            if (physical)
                 keyboard.physicalKeyEvent(queued.event());
-            if (queued.eaten() != null && queued.eaten().isCancelled())
+            if (physical && queued.eaten().isCancelled())
                 continue;
+            if (physical && runtimeMacroManager != null &&
+                runtimeMacroManager.beforePhysicalKeyEvent(queued.event())) {
+                queued.eaten().complete(true);
+                continue;
+            }
             boolean eaten = keyEvent(queued.event());
-            if (queued.eaten() != null)
+            if (physical && runtimeMacroManager != null)
+                runtimeMacroManager.physicalKeyEvent(queued.event());
+            if (physical)
                 queued.eaten().complete(eaten);
         }
         keyboard.update(delta);
@@ -151,6 +164,48 @@ public class MacosPlatform implements Platform {
     }
 
     @Override
+    public void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {
+        this.runtimeMacroManager = runtimeMacroManager;
+    }
+
+    @Override
+    public void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {
+        runInputStateUpdate(() -> {
+            switch (input) {
+                case RuntimeMacroManager.KeyInput(Key key, boolean press) -> {
+                    KeyEvent event = press ? new PressKeyEvent(clock.now(), key) :
+                            new ReleaseKeyEvent(clock.now(), key);
+                    if (!keyEvent(event))
+                        keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(key, press,
+                                MacroMoveDestination.OS)), false);
+                }
+                case RuntimeMacroManager.MouseButtonInput(
+                        RuntimeMacroManager.MouseButton button, boolean press) -> {
+                    switch (button) {
+                        case LEFT -> {
+                            if (press) mouse.pressLeft(); else mouse.releaseLeft();
+                        }
+                        case MIDDLE -> {
+                            if (press) mouse.pressMiddle(); else mouse.releaseMiddle();
+                        }
+                        case RIGHT -> {
+                            if (press) mouse.pressRight(); else mouse.releaseRight();
+                        }
+                    }
+                }
+                case RuntimeMacroManager.MouseWheelInput(boolean horizontal, int delta) -> {
+                    if (horizontal)
+                        mouse.wheelHorizontallyBy(delta > 0, Math.abs(delta));
+                    else
+                        mouse.wheelVerticallyBy(delta < 0, Math.abs(delta));
+                }
+                case RuntimeMacroManager.MouseMoveInput(int x, int y) ->
+                        mouseManager.moveTo(x, y);
+            }
+        });
+    }
+
+    @Override
     public void sleep() throws InterruptedException {
         QPoint mousePosition = mouse.findMousePosition();
         if (!mousePosition.equals(lastMousePosition)) {
@@ -183,6 +238,7 @@ public class MacosPlatform implements Platform {
                       KeyboardLayout activeKeyboardLayout) {
         // The first call after Qt exists and before any overlay window is shown.
         MacosWindow.makeAccessoryApplication();
+        this.mouseManager = mouseManager;
         this.keyboardManager = keyboardManager;
         this.zoomManager = zoomManager;
         this.mousePositionListeners = mousePositionListeners;
