@@ -1131,6 +1131,10 @@
   "methods":[{"name":"boxPaint","parameterTypes":[] }, {"name":"crop","parameterTypes":[] }, {"name":"getBoxPaint","parameterTypes":[] }, {"name":"getCrop","parameterTypes":[] }, {"name":"getOutgoing","parameterTypes":[] }, {"name":"getOutgoingCrop","parameterTypes":[] }, {"name":"outgoing","parameterTypes":[] }, {"name":"outgoingCrop","parameterTypes":[] }, {"name":"paintEvent","parameterTypes":["io.qt.gui.QPaintEvent"] }]
 },
 {
+  "name":"mousemaster.platform.macos.CoreGraphics$CGEventTapCallback",
+  "methods":[{"name":"callback","parameterTypes":["com.sun.jna.Pointer", "int", "com.sun.jna.Pointer", "com.sun.jna.Pointer"] }]
+},
+{
   "name":"mousemaster.renderer.HintMeshRenderer$HintPaintLayer$1"
 },
 {

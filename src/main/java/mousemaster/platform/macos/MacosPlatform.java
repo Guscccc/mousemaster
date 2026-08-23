@@ -37,6 +37,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -60,61 +61,31 @@ public class MacosPlatform implements Platform {
             () -> clockBase.plusNanos(System.nanoTime() - clockBaseNanos);
 
     private final boolean keyRegurgitationEnabled;
-    private final String grabbedDeviceProduct;
     private final String simulationKeyEvents;
-    /** wait_key blocks on its own thread, so events are handed to the loop thread. */
-    private final LinkedBlockingDeque<KeyEvent> keyEventQueue = new LinkedBlockingDeque<>();
-    /** An event no key maps to, a media key for instance, which is passed on as it is. */
-    private final LinkedBlockingDeque<Driverkit.DKEvent> unmappedEventQueue =
+    private final MacosKeyboardEventTap keyboardEventTap;
+    /** The tap waits for the main thread to decide whether the original event is eaten. */
+    private final LinkedBlockingDeque<QueuedKeyEvent> keyEventQueue =
             new LinkedBlockingDeque<>();
+    private record QueuedKeyEvent(KeyEvent event, CompletableFuture<Boolean> eaten) {}
     private KeyboardManager keyboardManager;
     private List<MousePositionListener> mousePositionListeners;
     private ModeMap modeMap;
     private ZoomManager zoomManager;
     private QPoint lastMousePosition;
     private boolean wasPressingPhysicalButton;
-    private boolean grabPaused;
-    private double grabPausedCheckTimer;
-    private volatile boolean regrabbed;
-    private Thread hidThread;
     private Thread simulationThread;
-    private volatile boolean grabbed;
-    /** Read by the hid thread, which regrabs a released library if it misses the write. */
     private volatile boolean shutdown;
     private volatile boolean killProcessRequested;
     private FileChannel singleInstanceChannel;
 
-    /** A null grabbedDeviceProduct grabs every keyboard but Karabiner's own devices. */
     public MacosPlatform(boolean multipleInstancesAllowed, boolean keyRegurgitationEnabled,
-                         String grabbedDeviceProduct, String simulationKeyEvents) {
+                         String simulationKeyEvents) {
         this.keyRegurgitationEnabled = keyRegurgitationEnabled;
-        this.grabbedDeviceProduct = grabbedDeviceProduct;
         this.simulationKeyEvents = simulationKeyEvents;
-        // Before grabbing: a second instance would take the device and fail on that instead.
         if (!multipleInstancesAllowed && !acquireSingleInstanceLock())
             throw new IllegalStateException("Another instance is already running");
-        // Without root the driver client retries forever, printing only connect_failed.
-        if (!"root".equals(System.getProperty("user.name")))
-            throw new IllegalStateException("mousemaster must run as root on macOS");
-        if (!Driverkit.INSTANCE.driver_activated())
-            throw new IllegalStateException(
-                    "The Karabiner VirtualHIDDevice driver is not activated");
-        if (!Driverkit.INSTANCE.register_device(grabbedDeviceProduct)) {
-            Driverkit.INSTANCE.list_keyboards();
-            throw new IllegalStateException("No keyboard to grab" +
-                                            (grabbedDeviceProduct == null ? "" :
-                                                    " matches '" + grabbedDeviceProduct + "'"));
-        }
-        int grab = Driverkit.INSTANCE.grab();
-        if (grab != 0)
-            throw new IllegalStateException("Unable to grab the keyboard, grab returned " +
-                                            grab + ". mousemaster must run as root and " +
-                                            "have the Input Monitoring permission");
-        grabbed = true;
-        // The grabbed keyboard reaches the os only through the sink, which takes about a
-        // second to come up: keys pressed before that are eaten and never sent on.
-        for (int attempt = 0; attempt < 50 && !Driverkit.INSTANCE.is_sink_ready(); attempt++)
-            sleepMillis(100);
+        keyboardEventTap = new MacosKeyboardEventTap(
+                () -> keyboard.activeKeyboardLayout, this::keyEventFromTap, clock::now);
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown));
         handleTerminationSignals();
     }
@@ -137,42 +108,20 @@ public class MacosPlatform implements Platform {
     public void update(double delta) {
         if (killProcessRequested)
             killProcess(0);
-        updateGrabPaused(delta);
-        for (Driverkit.DKEvent unmapped; (unmapped = unmappedEventQueue.poll()) != null;)
-            Driverkit.INSTANCE.send_key(unmapped);
-        for (KeyEvent keyEvent; (keyEvent = keyEventQueue.poll()) != null;)
-            keyEvent(keyEvent);
+        for (QueuedKeyEvent queued; (queued = keyEventQueue.poll()) != null;) {
+            if (queued.eaten() != null)
+                keyboard.physicalKeyEvent(queued.event());
+            if (queued.eaten() != null && queued.eaten().isCancelled())
+                continue;
+            boolean eaten = keyEvent(queued.event());
+            if (queued.eaten() != null)
+                queued.eaten().complete(eaten);
+        }
         keyboard.update(delta);
         overlay.update(delta);
     }
 
-    private void updateGrabPaused(double delta) {
-        if (regrabbed) {
-            regrabbed = false;
-            grabPaused = false;
-            keyboardManager.reset();
-        }
-        grabPausedCheckTimer -= delta;
-        if (grabPausedCheckTimer > 0)
-            return;
-        grabPausedCheckTimer = 0.2d;
-        if (grabPaused || !MacosSession.grabPaused())
-            return;
-        grabPaused = true;
-        // Released rather than passed through, so a mousemaster that hangs or is killed while
-        // the screen is locked cannot leave the keyboard dead. The hid thread takes it back.
-        logger.info(
-                "Releasing the keyboard: the screen is locked or another user has the console");
-        Driverkit.INSTANCE.release_input_only();
-        keyboardManager.reset();
-    }
-
-    private void keyEvent(KeyEvent keyEvent) {
-        // Whatever was already queued when the keyboard was released still has to reach the os.
-        if (grabPaused) {
-            keyboard.send(keyEvent.key(), keyEvent.isPress());
-            return;
-        }
+    private boolean keyEvent(KeyEvent keyEvent) {
         KeyboardManager.EatAndRegurgitates eatAndRegurgitates =
                 keyboardManager.keyEvent(keyEvent);
         if (keyRegurgitationEnabled) {
@@ -180,8 +129,21 @@ public class MacosPlatform implements Platform {
                 keyRegurgitator.regurgitate(regurgitate,
                         !regurgitate.alsoRelease() && !keyEvent.isRelease());
         }
-        if (!eatAndRegurgitates.mustBeEaten())
-            keyboard.send(keyEvent.key(), keyEvent.isPress());
+        return eatAndRegurgitates.mustBeEaten();
+    }
+
+    private boolean keyEventFromTap(KeyEvent keyEvent) {
+        CompletableFuture<Boolean> eaten = new CompletableFuture<>();
+        keyEventQueue.add(new QueuedKeyEvent(keyEvent, eaten));
+        try {
+            return eaten.get(150, TimeUnit.MILLISECONDS);
+        }
+        catch (Exception e) {
+            eaten.cancel(false);
+            logger.warn("Timed out deciding whether to consume " + keyEvent +
+                    "; passing the original event through");
+            return false;
+        }
     }
 
     @Override
@@ -209,7 +171,7 @@ public class MacosPlatform implements Platform {
         wasPressingPhysicalButton = pressingPhysicalButton;
         long sleepMillis =
                 overlay.hintTransitionAnimating() || zoomManager.animating() ? 1 : 10;
-        KeyEvent keyEvent = keyEventQueue.poll(sleepMillis, TimeUnit.MILLISECONDS);
+        QueuedKeyEvent keyEvent = keyEventQueue.poll(sleepMillis, TimeUnit.MILLISECONDS);
         if (keyEvent != null)
             keyEventQueue.addFirst(keyEvent);
     }
@@ -245,8 +207,7 @@ public class MacosPlatform implements Platform {
         mousePositionListeners.forEach(
                 listener -> listener.mouseMoved(mousePosition.x(), mousePosition.y()));
         overlay.setMessagePump(QtManager::processEvents);
-        if (hidThread == null)
-            startHidThread();
+        keyboardEventTap.start();
         if (simulationKeyEvents != null && simulationThread == null)
             startSimulationThread();
     }
@@ -258,34 +219,6 @@ public class MacosPlatform implements Platform {
         catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    private void startHidThread() {
-        hidThread = new Thread(() -> {
-            while (!shutdown) {
-                readEvents();
-                if (shutdown)
-                    break;
-                // A paused session released the keyboard on purpose, so wait rather than
-                // take it straight back.
-                while (!shutdown && MacosSession.grabPaused())
-                    sleepMillis(200);
-                if (shutdown)
-                    break;
-                // The devices were released, which happens on a sleep or a hotplug.
-                // Regrabbing makes a fresh pipe and listener without touching the sink.
-                if (!Driverkit.INSTANCE.regrab_input()) {
-                    logger.info("The keyboard was released");
-                    grabbed = false;
-                    break;
-                }
-                logger.info("Regrabbed the keyboard");
-                regrabbed = true;
-            }
-        });
-        hidThread.setName("macos-hid");
-        hidThread.setDaemon(true);
-        hidThread.start();
     }
 
     /** A token is +key, -key, a bare key for a tap, or a number of milliseconds to wait. */
@@ -305,41 +238,18 @@ public class MacosPlatform implements Platform {
                 boolean tap = !token.startsWith("+") && !token.startsWith("-");
                 Key key = Key.ofName(tap ? token : token.substring(1));
                 logger.info("Simulating " + (tap ? "" : token.substring(0, 1)) + key);
-                keyEventQueue.add(press ? new PressKeyEvent(clock.now(), key) :
-                        new ReleaseKeyEvent(clock.now(), key));
+                keyEventQueue.add(new QueuedKeyEvent(
+                        press ? new PressKeyEvent(clock.now(), key) :
+                                new ReleaseKeyEvent(clock.now(), key), null));
                 if (tap)
-                    keyEventQueue.add(new ReleaseKeyEvent(clock.now(), key));
+                    keyEventQueue.add(new QueuedKeyEvent(
+                            new ReleaseKeyEvent(clock.now(), key), null));
             }
             logger.info("Finished simulating keys");
         });
         simulationThread.setName("macos-simulated-keys");
         simulationThread.setDaemon(true);
         simulationThread.start();
-    }
-
-    /** Returns once the input is released. */
-    private void readEvents() {
-        Driverkit.DKEvent event = new Driverkit.DKEvent();
-        while (Driverkit.INSTANCE.wait_key(event) != 0) {
-            event.read();
-            Key key = MacosHidUsage.keyFromHidEvent(event.page, event.code,
-                    keyboard.activeKeyboardLayout);
-            if (key == null) {
-                // Dropping it would be swallowing it: a seized device reaches the os only
-                // through the sink.
-                Driverkit.DKEvent unmapped = new Driverkit.DKEvent();
-                unmapped.value = event.value;
-                unmapped.page = event.page;
-                unmapped.code = event.code;
-                unmappedEventQueue.add(unmapped);
-                continue;
-            }
-            if (!(event.isPress() || event.isRelease()))
-                continue;
-            Instant time = clock.now();
-            keyEventQueue.add(event.isPress() ? new PressKeyEvent(time, key) :
-                    new ReleaseKeyEvent(time, key));
-        }
     }
 
     /** The same name Windows gives the single instance mutex. */
@@ -364,10 +274,7 @@ public class MacosPlatform implements Platform {
         if (shutdown)
             return;
         shutdown = true;
-        if (grabbed) {
-            Driverkit.INSTANCE.release();
-            logger.info("Released the keyboard");
-        }
+        keyboardEventTap.stop();
         if (singleInstanceChannel != null) {
             try {
                 singleInstanceChannel.close();

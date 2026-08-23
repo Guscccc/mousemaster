@@ -6,7 +6,9 @@ import java.util.Set;
 
 public record Key(String staticName, String staticSingleCharacterName, String character) {
 
-    public static final Key tab = new Key("tab", "⭾", null);
+    // U+21E5 is the conventional tab symbol and is present in common coding fonts,
+    // including JetBrains Mono NL. U+2B7E rendered as a missing-glyph box there.
+    public static final Key tab = new Key("tab", "⇥", null);
     public static final Key enter = new Key("enter", "⏎", null);
     public static final Key leftshift = new Key("leftshift", "⇧", null);
     public static final Key leftctrl = new Key("leftctrl", "⌃", null);

@@ -649,9 +649,12 @@ public final class HintMeshRenderer {
         hintMeshWindow.animations.clear();
         hintMeshWindow.animationCallbacks.clear();
         cropAnimation = null;
-        // When QT_ENABLE_HIGHDPI_SCALING is not 0 (e.g. Linux/macOS), then
-        // devicePixelRatio will be the screen's scale.
-        double qtScaleFactor = QApplication.primaryScreen().devicePixelRatio();
+        // Windows hint coordinates use physical pixels and therefore need converting to
+        // Qt coordinates when high-DPI scaling is active. MacosScreens, QCursor and QWidget
+        // geometry are already in the same logical point coordinate system; dividing them by
+        // the Retina device-pixel ratio again compresses the mesh into the top-left quarter.
+        double qtScaleFactor = Os.macos ? 1 :
+                QApplication.primaryScreen().devicePixelRatio();
         List<QWidget> oldContainers = containers(window);
         QWidget oldContainer = oldContainers.isEmpty() ? null : oldContainers.getFirst();
         boolean oldContainerHidden = oldContainer == null || oldContainer.isHidden();
@@ -713,9 +716,12 @@ public final class HintMeshRenderer {
             Hint newFirstHint = hintMesh.hints().getFirst();
             // Translate the original pixmap which may be at a different position than
             // the new hint mesh.
+            QPixmap cachedPixmap = pixmapAndPosition.pixmap();
+            double pixmapScale = cachedPixmap.devicePixelRatio();
             pixmapLabel.setGeometry(pixmapAndPosition.x() + (int) Math.round(newFirstHint.centerX() - window.x() - (originalFirstHint.centerX() - originalWindowX)),
                     pixmapAndPosition.y() + (int) Math.round(newFirstHint.centerY() - window.y() - (originalFirstHint.centerY() - originalWindowY)),
-                    pixmapAndPosition.pixmap().width(), pixmapAndPosition.pixmap().height());
+                    (int) Math.round(cachedPixmap.width() / pixmapScale),
+                    (int) Math.round(cachedPixmap.height() / pixmapScale));
             newContainer = pixmapLabel;
             boolean animateTransition = style.transitionAnimationEnabled() && isHintGrid && !oldContainerHidden && !zoomChanged;
             transitionHintContainers(animateTransition, oldContainer, newContainer,

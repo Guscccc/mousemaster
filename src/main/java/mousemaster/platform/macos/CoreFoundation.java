@@ -37,6 +37,16 @@ public interface CoreFoundation extends Library {
                                    .getGlobalVariableAddress("kCFPreferencesAnyHost")
                                    .getPointer(0);
 
+    Pointer anyApplication = NativeLibrary.getInstance("CoreFoundation")
+                                          .getGlobalVariableAddress(
+                                                  "kCFPreferencesAnyApplication")
+                                          .getPointer(0);
+
+    /** kCFRunLoopCommonModes is a global CFStringRef. */
+    Pointer commonModes = NativeLibrary.getInstance("CoreFoundation")
+                                       .getGlobalVariableAddress("kCFRunLoopCommonModes")
+                                       .getPointer(0);
+
     /**
      * Reading another user's preference: running as root, the current user is root, whose
      * keyboard layout is not the one being typed on.
@@ -47,5 +57,17 @@ public interface CoreFoundation extends Library {
     Pointer CFRetain(Pointer ref);
 
     void CFRelease(Pointer ref);
+
+    Pointer CFMachPortCreateRunLoopSource(Pointer allocator, Pointer port, long order);
+
+    Pointer CFRunLoopGetCurrent();
+
+    void CFRunLoopAddSource(Pointer runLoop, Pointer source, Pointer mode);
+
+    void CFRunLoopRun();
+
+    void CFRunLoopStop(Pointer runLoop);
+
+    void CFMachPortInvalidate(Pointer port);
 
 }

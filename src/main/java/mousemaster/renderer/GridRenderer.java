@@ -14,6 +14,7 @@ import io.qt.gui.QPainter;
 import io.qt.gui.QPen;
 import io.qt.widgets.QWidget;
 import mousemaster.Grid;
+import mousemaster.Os;
 import mousemaster.Rectangle;
 
 import java.time.Duration;
@@ -84,7 +85,11 @@ public final class GridRenderer {
         showing = false;
         if (fadeAnimator != null)
             fadeAnimator.cancel();
+        // Clear the translucent backing surface before hiding it. On macOS, leaving the
+        // top-level widget shown can keep its last composited grid lines on screen even
+        // after the backing pixels have been cleared.
         widget.hideGrid();
+        widget.hide();
         widget.setWindowOpacity(1.0);
     }
 
@@ -212,7 +217,14 @@ public final class GridRenderer {
             QRect dirty = newRect.united(paintedRect);
             paintedRect.dispose();
             paintedRect = newRect;
-            repaint(dirty);
+            // Cocoa can retain transparent pixels outside a partial repaint when the grid's
+            // top or left edge moves (shrink up/down/right), leaving old lines behind. A full
+            // repaint makes the compositor receive a cleared surface. Keep the smaller dirty
+            // repaint on Windows, where large multi-monitor overlays benefit from it.
+            if (Os.macos)
+                repaint();
+            else
+                repaint(dirty);
             dirty.dispose();
         }
 

@@ -1,9 +1,8 @@
 package mousemaster.platform.macos;
 
-import com.sun.jna.NativeLibrary;
 import com.sun.jna.Pointer;
-import com.sun.jna.ptr.IntByReference;
 import mousemaster.Key;
+import mousemaster.KeyEvent;
 import mousemaster.KeyboardLayout;
 import mousemaster.MacroMoveDestination;
 import mousemaster.ResolvedKeyMacroMove;
@@ -29,15 +28,29 @@ public class MacosKeyboardController implements KeyboardController {
 
     private final List<SendInputMove> sendInputQueue = new ArrayList<>();
     private final Set<Key> earlyReleasedQueuedKeys = new HashSet<>();
-    private int hidSystemConnect;
+    private final Set<Key> physicallyPressedModifiers = new HashSet<>();
+    /**
+     * Macro modifier releases must not change a modifier the user is physically holding.
+     * They instead remove that modifier only from subsequently generated event flags.
+     */
+    private final Set<Key> suppressedPhysicalModifiers = new HashSet<>();
     private Key pressedKeyToRepeat;
     private double durationUntilNextKeyPressRepeat;
     private boolean repeatStartedDuringCurrentTick;
+    private final double keyRepeatDelay;
+    private final double keyRepeatInterval;
+
+    public MacosKeyboardController() {
+        MacosKeyboardPreferences.Repeat repeat = MacosKeyboardPreferences.repeat();
+        keyRepeatDelay = repeat.delaySeconds();
+        keyRepeatInterval = repeat.intervalSeconds();
+    }
 
     @Override
     public void reset() {
         sendInputQueue.clear();
         earlyReleasedQueuedKeys.clear();
+        suppressedPhysicalModifiers.clear();
         pressedKeyToRepeat = null;
         durationUntilNextKeyPressRepeat = 0;
         repeatStartedDuringCurrentTick = false;
@@ -59,6 +72,20 @@ public class MacosKeyboardController implements KeyboardController {
     public void keyReleasedNotEaten(Key key) {
         if (key.equals(pressedKeyToRepeat))
             pressedKeyToRepeat = null;
+    }
+
+    public void physicalKeyEvent(KeyEvent event) {
+        Key key = event.key();
+        if (!MacosVirtualKey.isModifier(key))
+            return;
+        if (event.isPress()) {
+            physicallyPressedModifiers.add(key);
+            suppressedPhysicalModifiers.remove(key);
+        }
+        else {
+            physicallyPressedModifiers.remove(key);
+            suppressedPhysicalModifiers.remove(key);
+        }
     }
 
     @Override
@@ -91,7 +118,7 @@ public class MacosKeyboardController implements KeyboardController {
         if (durationUntilNextKeyPressRepeat <= 0) {
             send(new SendInputMove(new ResolvedKeyMacroMove(pressedKeyToRepeat, true,
                     MacroMoveDestination.OS), true));
-            durationUntilNextKeyPressRepeat = 0.025d;
+            durationUntilNextKeyPressRepeat = keyRepeatInterval;
         }
     }
 
@@ -111,7 +138,7 @@ public class MacosKeyboardController implements KeyboardController {
         }
         if (sendInputMove.startRepeat && move.press()) {
             pressedKeyToRepeat = move.key();
-            durationUntilNextKeyPressRepeat = 0.025d;
+            durationUntilNextKeyPressRepeat = keyRepeatDelay;
             repeatStartedDuringCurrentTick = true;
         }
         else if (!move.press() && move.key().equals(pressedKeyToRepeat))
@@ -136,73 +163,51 @@ public class MacosKeyboardController implements KeyboardController {
                 press);
         CoreGraphics.INSTANCE.CGEventKeyboardSetUnicodeString(event, characters.length,
                 characters);
+        applySuppressedModifierFlags(event);
+        CoreGraphics.INSTANCE.CGEventSetIntegerValueField(event,
+                CoreGraphics.eventSourceUserData,
+                MacosKeyboardEventTap.mousemasterEventMarker);
         CoreGraphics.INSTANCE.CGEventPost(CoreGraphics.hidEventTap, event);
         CoreFoundation.INSTANCE.CFRelease(event);
     }
 
-    /**
-     * The state the caps lock usage would set if the keyboard it came from had a led, which
-     * only the physical keyboard has. Releasing it changes nothing, as on a real keyboard.
-     */
-    private boolean setCapsLock(boolean press) {
-        int connect = hidSystemConnect();
-        if (connect == 0)
-            return false;
-        byte[] state = new byte[1];
-        if (!press || IOKit.INSTANCE.IOHIDGetModifierLockState(connect,
-                IOKit.capsLockStateSelector, state) != 0)
-            return true;
-        logger.debug("Turning caps lock " + (state[0] == 0 ? "on" : "off"));
-        int result = IOKit.INSTANCE.IOHIDSetModifierLockState(connect,
-                IOKit.capsLockStateSelector, (byte) (state[0] == 0 ? 1 : 0));
-        if (result != 0)
-            logger.debug("Unable to set the caps lock state, IOHIDSetModifierLockState " +
-                         "returned " + result);
-        return true;
-    }
-
-    private int hidSystemConnect() {
-        if (hidSystemConnect != 0)
-            return hidSystemConnect;
-        Pointer matching = IOKit.INSTANCE.IOServiceMatching("IOHIDSystem");
-        int service = IOKit.INSTANCE.IOServiceGetMatchingService(0, matching);
-        if (service == 0) {
-            logger.debug("No IOHIDSystem service, so caps lock is sent as a usage instead");
-            return 0;
-        }
-        IntByReference connect = new IntByReference();
-        // The native image would bake in a build time value, so it is read on first use.
-        int machTaskSelf = NativeLibrary.getInstance("System")
-                                        .getGlobalVariableAddress("mach_task_self_")
-                                        .getInt(0);
-        int result = IOKit.INSTANCE.IOServiceOpen(service, machTaskSelf,
-                IOKit.paramConnectType, connect);
-        IOKit.INSTANCE.IOObjectRelease(service);
-        if (result != 0)
-            logger.debug("Unable to open IOHIDSystem, IOServiceOpen returned " + result);
-        return hidSystemConnect = connect.getValue();
-    }
-
-    /** False when no usage was sent, so nothing is left held that could repeat. */
+    /** False when no event was sent, so nothing is left held that could repeat. */
     public boolean send(Key key, boolean press) {
-        if (key.equals(Key.capslock) && setCapsLock(press))
-            return false;
-        MacosHidUsage hidUsage =
-                MacosHidUsage.hidUsageFromKey(key, activeKeyboardLayout);
-        if (hidUsage == null) {
-            logger.debug("Unable to map key " + key + " to a hid usage using " +
+        Integer virtualKey = MacosVirtualKey.virtualKeyFromKey(key, activeKeyboardLayout);
+        if (virtualKey == null) {
+            logger.debug("Unable to map key " + key + " to a macOS virtual key using " +
                          activeKeyboardLayout);
             return false;
         }
-        Driverkit.DKEvent event = new Driverkit.DKEvent();
-        event.value = press ? 1 : 0;
-        event.page = MacosHidUsage.keyboardPage;
-        event.code = hidUsage.usage;
-        int result = Driverkit.INSTANCE.send_key(event);
-        if (result != 0)
-            logger.debug("Unable to send " + (press ? "+" : "-") + key +
-                         ", send_key returned " + result);
-        return result == 0;
+        if (MacosVirtualKey.isModifier(key)) {
+            boolean physicallyPressed = physicallyPressedModifiers.contains(key);
+            if (!press && physicallyPressed) {
+                suppressedPhysicalModifiers.add(key);
+                return true;
+            }
+            if (press && physicallyPressed && suppressedPhysicalModifiers.remove(key))
+                return true;
+        }
+        Pointer event = CoreGraphics.INSTANCE.CGEventCreateKeyboardEvent(null,
+                virtualKey.shortValue(), press);
+        if (event == null) {
+            logger.debug("Unable to create " + (press ? "+" : "-") + key);
+            return false;
+        }
+        applySuppressedModifierFlags(event);
+        CoreGraphics.INSTANCE.CGEventSetIntegerValueField(event,
+                CoreGraphics.eventSourceUserData,
+                MacosKeyboardEventTap.mousemasterEventMarker);
+        CoreGraphics.INSTANCE.CGEventPost(CoreGraphics.hidEventTap, event);
+        CoreFoundation.INSTANCE.CFRelease(event);
+        return true;
+    }
+
+    private void applySuppressedModifierFlags(Pointer event) {
+        long flags = CoreGraphics.INSTANCE.CGEventGetFlags(event);
+        for (Key modifier : suppressedPhysicalModifiers)
+            flags = MacosVirtualKey.flagsWithoutModifier(modifier, flags);
+        CoreGraphics.INSTANCE.CGEventSetFlags(event, flags);
     }
 
 }

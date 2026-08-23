@@ -15,6 +15,7 @@ public class Mousemaster {
     private final Path configurationPath;
     private final Platform platform;
     private final WatchService watchService;
+    private final Set<Path> watchedConfigurationPaths;
     private Configuration configuration;
     private MouseManager mouseManager;
     private CommandRunner commandRunner;
@@ -43,9 +44,27 @@ public class Mousemaster {
         QtManager.initialize();
         loadConfiguration(true);
         watchService = FileSystems.getDefault().newWatchService();
-        configurationPath.toAbsolutePath()
-                         .getParent()
-                         .register(watchService, StandardWatchEventKinds.ENTRY_MODIFY);
+        Path absoluteConfigurationPath = configurationPath.toAbsolutePath().normalize();
+        Set<Path> configurationPaths = new LinkedHashSet<>();
+        configurationPaths.add(absoluteConfigurationPath);
+        // A configuration symlink is convenient for keeping the user's file outside the
+        // runtime directory. Edits happen in the target's directory, though, so watching only
+        // the symlink's parent misses them.
+        try {
+            configurationPaths.add(absoluteConfigurationPath.toRealPath());
+        }
+        catch (IOException e) {
+            logger.debug("Unable to resolve configuration path " + absoluteConfigurationPath, e);
+        }
+        watchedConfigurationPaths = Set.copyOf(configurationPaths);
+        Set<Path> configurationDirectories = new LinkedHashSet<>();
+        for (Path path : configurationPaths)
+            configurationDirectories.add(path.getParent());
+        for (Path parent : configurationDirectories)
+            parent.register(watchService,
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_MODIFY,
+                    StandardWatchEventKinds.ENTRY_DELETE);
     }
 
     public void run() throws InterruptedException {
@@ -173,9 +192,9 @@ public class Mousemaster {
         for (WatchEvent<?> event : key.pollEvents()) {
             WatchEvent.Kind<?> kind = event.kind();
             Path path = (Path) event.context();
-            if (!path.getFileName()
-                     .toString()
-                     .equals(configurationPath.getFileName().toString()))
+            Path changedPath = ((Path) key.watchable()).resolve(path)
+                    .toAbsolutePath().normalize();
+            if (!watchedConfigurationPaths.contains(changedPath))
                 continue;
             if (kind.equals(StandardWatchEventKinds.ENTRY_DELETE))
                 logger.info("Configuration file " + configurationPath + " was deleted");

@@ -87,13 +87,13 @@ public class MacosMain {
         }
     }
 
-    /** ignoreInjectedEvents is unused: the grab reads the device, so a posted event never arrives. */
+    /** Posted Mousemaster events carry a source marker and pass through the event tap. */
     private static Platform createPlatform(boolean multipleInstancesAllowed,
                                            boolean keyRegurgitationEnabled,
                                            boolean pauseOnError, String simulationKeyEvents) {
         try {
             return new MacosPlatform(multipleInstancesAllowed, keyRegurgitationEnabled,
-                    null, simulationKeyEvents);
+                    simulationKeyEvents);
         } catch (Exception e) {
             MousemasterApplication.shutdownAfterException(e, null, false, pauseOnError);
         }

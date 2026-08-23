@@ -72,6 +72,14 @@ public final class KeyboardLayout {
                             keyObject.get("staticSingleCharacterName").getAsString();
             String character = !keyObject.has("character") ? null :
                     keyObject.get("character").getAsString();
+            // Static keys are defined by Mousemaster rather than by a keyboard layout. Use the
+            // canonical instance so changes to a display label (for example the Tab symbol) do
+            // not leave the generated layout resource carrying an obsolete label.
+            if (staticName != null) {
+                Key staticKey = Key.tryOfName(staticName);
+                if (staticKey != null)
+                    return staticKey;
+            }
             Key temp = new Key(staticName, staticSingleCharacterName, character);
             return cache.computeIfAbsent(temp, Function.identity());
         }
