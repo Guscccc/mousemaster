@@ -20,9 +20,16 @@ public interface CoreFoundation extends Library {
     int doubleType = 13;
     int intType = 9;
 
+    Pointer CFNumberCreate(Pointer allocator, int type, int[] value);
+
     boolean CFNumberGetValue(Pointer number, int type, double[] value);
 
     boolean CFNumberGetValue(Pointer number, int type, int[] value);
+
+    Pointer CFDictionaryCreateMutable(Pointer allocator, long capacity,
+                                      Pointer keyCallbacks, Pointer valueCallbacks);
+
+    void CFDictionarySetValue(Pointer dictionary, Pointer key, Pointer value);
 
     long CFArrayGetCount(Pointer array);
 
@@ -46,6 +53,15 @@ public interface CoreFoundation extends Library {
     Pointer commonModes = NativeLibrary.getInstance("CoreFoundation")
                                        .getGlobalVariableAddress("kCFRunLoopCommonModes")
                                        .getPointer(0);
+
+    /** Addresses of exported callback structs, rather than pointers stored in globals. */
+    Pointer typeDictionaryKeyCallbacks =
+            NativeLibrary.getInstance("CoreFoundation")
+                         .getGlobalVariableAddress("kCFTypeDictionaryKeyCallBacks");
+
+    Pointer typeDictionaryValueCallbacks =
+            NativeLibrary.getInstance("CoreFoundation")
+                         .getGlobalVariableAddress("kCFTypeDictionaryValueCallBacks");
 
     /**
      * Reading another user's preference: running as root, the current user is root, whose

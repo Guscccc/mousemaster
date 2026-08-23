@@ -322,7 +322,7 @@ public class Mousemaster {
                 configuration.modeMap(),
                 zoomManager,
                 List.of(mouseManager, gridManager, hintManager, screenManager,
-                        zoomManager), activeKeyboardLayout);
+                        zoomManager), activeKeyboardLayout, configuration.inputCapture());
         if (preWarmHints)
             hintManager.preWarmHintMeshes(configuration.modeMap());
     }

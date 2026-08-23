@@ -7,6 +7,7 @@ import mousemaster.KeyEvent.PressKeyEvent;
 import mousemaster.KeyEvent.ReleaseKeyEvent;
 import mousemaster.KeyRegurgitator;
 import mousemaster.KeyboardLayout;
+import mousemaster.InputCaptureConfiguration;
 import mousemaster.HintMeshConfiguration;
 import mousemaster.KeyboardManager;
 import mousemaster.Mode;
@@ -81,6 +82,7 @@ public class MacosPlatform implements Platform {
     private Thread simulationThread;
     private volatile boolean shutdown;
     private volatile boolean killProcessRequested;
+    private boolean mousemasterIdle;
     private FileChannel singleInstanceChannel;
 
     public MacosPlatform(boolean multipleInstancesAllowed, boolean keyRegurgitationEnabled,
@@ -111,6 +113,7 @@ public class MacosPlatform implements Platform {
 
     @Override
     public void update(double delta) {
+        keyboardEventTap.activeAppChanged(activeAppFinder.activeApp());
         if (killProcessRequested)
             killProcess(0);
         for (QueuedKeyEvent queued; (queued = keyEventQueue.poll()) != null;) {
@@ -235,7 +238,8 @@ public class MacosPlatform implements Platform {
     public void reset(MouseManager mouseManager, KeyboardManager keyboardManager,
                       ModeMap newModeMap, ZoomManager zoomManager,
                       List<MousePositionListener> mousePositionListeners,
-                      KeyboardLayout activeKeyboardLayout) {
+                      KeyboardLayout activeKeyboardLayout,
+                      InputCaptureConfiguration inputCapture) {
         // The first call after Qt exists and before any overlay window is shown.
         MacosWindow.makeAccessoryApplication();
         this.mouseManager = mouseManager;
@@ -263,6 +267,8 @@ public class MacosPlatform implements Platform {
         mousePositionListeners.forEach(
                 listener -> listener.mouseMoved(mousePosition.x(), mousePosition.y()));
         overlay.setMessagePump(QtManager::processEvents);
+        keyboardEventTap.configureInputCapture(inputCapture, activeAppFinder.activeApp(),
+                mousemasterIdle);
         keyboardEventTap.start();
         if (simulationKeyEvents != null && simulationThread == null)
             startSimulationThread();
@@ -399,6 +405,8 @@ public class MacosPlatform implements Platform {
 
     @Override
     public void modeChanged(Mode newMode) {
+        mousemasterIdle = newMode.name().equals(Mode.IDLE_MODE_NAME);
+        keyboardEventTap.mousemasterModeChanged(mousemasterIdle);
     }
 
     @Override

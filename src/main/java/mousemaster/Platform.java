@@ -29,7 +29,8 @@ public interface Platform extends ModeListener {
                ModeMap modeMap,
                ZoomManager zoomManager,
                List<MousePositionListener> mousePositionListeners,
-               KeyboardLayout activeKeyboardLayout);
+               KeyboardLayout activeKeyboardLayout,
+               InputCaptureConfiguration inputCapture);
 
     void shutdown();
 

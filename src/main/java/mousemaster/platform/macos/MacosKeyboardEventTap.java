@@ -1,6 +1,8 @@
 package mousemaster.platform.macos;
 
 import com.sun.jna.Pointer;
+import mousemaster.App;
+import mousemaster.InputCaptureConfiguration;
 import mousemaster.Key;
 import mousemaster.KeyEvent;
 import mousemaster.KeyEvent.PressKeyEvent;
@@ -19,9 +21,10 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * A conditional Quartz keyboard hook. Unlike seizing an IOHID device, returning the supplied
- * event pointer preserves the original keyboard, timestamp, flags and source for the receiving
- * application. Only events which complete an eating Mousemaster combo return null.
+ * Conditional Quartz keyboard taps. Ordinary keys are filtered before delivery to the foreground
+ * application, unless documented relative-mouse events show that application has captured input.
+ * Caps Lock alone is filtered at HID level so an eaten slow-modifier press cannot alter macOS
+ * state.
  */
 public final class MacosKeyboardEventTap {
 
@@ -33,12 +36,21 @@ public final class MacosKeyboardEventTap {
     private final Supplier<KeyboardLayout> keyboardLayout;
     private final Function<KeyEvent, Boolean> eventProcessor;
     private final Supplier<Instant> clock;
+    private final MacosInputCaptureState inputCaptureState =
+            new MacosInputCaptureState();
+    private final MacosKeyRouting keyRouting = new MacosKeyRouting();
+    private final MacosCapsLockProcessor capsLockProcessor;
+    private final MacosCapsLockMonitor capsLockMonitor;
     /** A consumed press also requires consuming its repeats and matching physical release. */
     private final Set<Key> eatenPressedKeys = new HashSet<>();
     private final CoreGraphics.CGEventTapCallback callback = this::callback;
+    private final CoreGraphics.CGEventTapCallback capsLockCallback = this::capsLockCallback;
     private volatile Pointer eventTap;
+    private volatile Pointer capsLockEventTap;
     private volatile Pointer runLoop;
     private volatile Pointer runLoopSource;
+    private volatile Pointer capsLockRunLoopSource;
+    private boolean capsLockMonitorWarningLogged;
     private Thread thread;
 
     public MacosKeyboardEventTap(Supplier<KeyboardLayout> keyboardLayout,
@@ -47,20 +59,39 @@ public final class MacosKeyboardEventTap {
         this.keyboardLayout = keyboardLayout;
         this.eventProcessor = eventProcessor;
         this.clock = clock;
+        capsLockProcessor = new MacosCapsLockProcessor(
+                eventProcessor, clock, new MacosCapsLockState(),
+                inputCaptureState::captured);
+        capsLockMonitor = new MacosCapsLockMonitor(capsLockProcessor::physicalEvent);
     }
 
     public void start() {
         if (thread != null)
             return;
+        capsLockMonitor.start();
         CountDownLatch started = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         thread = new Thread(() -> {
             try {
                 long mask = CoreGraphics.eventMaskBit(CoreGraphics.keyDown) |
                             CoreGraphics.eventMaskBit(CoreGraphics.keyUp) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.flagsChanged);
-                eventTap = CoreGraphics.INSTANCE.CGEventTapCreate(
+                            CoreGraphics.eventMaskBit(CoreGraphics.flagsChanged) |
+                            CoreGraphics.eventMaskBit(CoreGraphics.mouseMoved) |
+                            CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDragged) |
+                            CoreGraphics.eventMaskBit(CoreGraphics.rightMouseDragged) |
+                            CoreGraphics.eventMaskBit(CoreGraphics.otherMouseDragged);
+                capsLockEventTap = CoreGraphics.INSTANCE.CGEventTapCreate(
                         CoreGraphics.hidEventTap, CoreGraphics.headInsertEventTap,
+                        CoreGraphics.eventTapOptionDefault,
+                        CoreGraphics.eventMaskBit(CoreGraphics.flagsChanged),
+                        capsLockCallback, null);
+                if (capsLockEventTap == null)
+                    throw new IllegalStateException(
+                            "Unable to create the macOS Caps Lock event tap. Run mousemaster " +
+                            "as root and grant Input Monitoring permission.");
+                eventTap = CoreGraphics.INSTANCE.CGEventTapCreate(
+                        CoreGraphics.annotatedSessionEventTap,
+                        CoreGraphics.headInsertEventTap,
                         CoreGraphics.eventTapOptionDefault, mask, callback, null);
                 if (eventTap == null)
                     throw new IllegalStateException(
@@ -68,10 +99,15 @@ public final class MacosKeyboardEventTap {
                             "Monitoring and Accessibility permission to the terminal or app.");
                 runLoopSource = CoreFoundation.INSTANCE.CFMachPortCreateRunLoopSource(
                         null, eventTap, 0);
+                capsLockRunLoopSource = CoreFoundation.INSTANCE.CFMachPortCreateRunLoopSource(
+                        null, capsLockEventTap, 0);
                 runLoop = CoreFoundation.INSTANCE.CFRunLoopGetCurrent();
                 CoreFoundation.INSTANCE.CFRunLoopAddSource(runLoop, runLoopSource,
                         CoreFoundation.commonModes);
+                CoreFoundation.INSTANCE.CFRunLoopAddSource(runLoop, capsLockRunLoopSource,
+                        CoreFoundation.commonModes);
                 CoreGraphics.INSTANCE.CGEventTapEnable(eventTap, true);
+                CoreGraphics.INSTANCE.CGEventTapEnable(capsLockEventTap, true);
                 started.countDown();
                 CoreFoundation.INSTANCE.CFRunLoopRun();
             }
@@ -91,9 +127,11 @@ public final class MacosKeyboardEventTap {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted creating the macOS keyboard event tap", e);
         }
-        if (failure.get() != null)
+        if (failure.get() != null) {
+            stop();
             throw new IllegalStateException("Unable to start the macOS keyboard event tap",
                     failure.get());
+        }
     }
 
     private Pointer callback(Pointer proxy, int type, Pointer event, Pointer userInfo) {
@@ -107,16 +145,36 @@ public final class MacosKeyboardEventTap {
             if (CoreGraphics.INSTANCE.CGEventGetIntegerValueField(event,
                     CoreGraphics.eventSourceUserData) == mousemasterEventMarker)
                 return event;
+            if (mouseMove(type)) {
+                CoreGraphics.CGPoint.ByValue location =
+                        CoreGraphics.INSTANCE.CGEventGetLocation(event);
+                long deltaX = CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
+                        event, CoreGraphics.mouseEventDeltaX);
+                long deltaY = CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
+                        event, CoreGraphics.mouseEventDeltaY);
+                inputCaptureState.mouseMoved(location.x, location.y, deltaX, deltaY);
+                return event;
+            }
             int virtualKey = (int) CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
                     event, CoreGraphics.keyboardEventKeycode);
             Key key = MacosVirtualKey.keyFromVirtualKey(virtualKey, keyboardLayout.get());
             if (key == null)
+                return event;
+            // The earlier HID tap and physical monitor jointly provide Caps Lock down/up.
+            if (key.equals(Key.capslock))
                 return event;
 
             boolean eaten;
             if (type == CoreGraphics.keyDown) {
                 boolean autoRepeat = CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
                         event, CoreGraphics.keyboardEventAutorepeat) != 0;
+                MacosKeyRouting.Route route = autoRepeat ?
+                        keyRouting.repeat(key, inputCaptureState.captured()) :
+                        keyRouting.press(key, inputCaptureState.captured());
+                if (!autoRepeat)
+                    inputCaptureState.keyPressed(key);
+                if (route == MacosKeyRouting.Route.OPERATING_SYSTEM)
+                    return event;
                 if (autoRepeat)
                     return eatenPressedKeys.contains(key) ? null : event;
                 eaten = eventProcessor.apply(new PressKeyEvent(clock.get(), key));
@@ -124,19 +182,26 @@ public final class MacosKeyboardEventTap {
                     eatenPressedKeys.add(key);
             }
             else if (type == CoreGraphics.keyUp) {
+                MacosKeyRouting.Route route =
+                        keyRouting.release(key, inputCaptureState.captured());
+                inputCaptureState.keyReleased(key);
+                if (route == MacosKeyRouting.Route.OPERATING_SYSTEM)
+                    return event;
                 eaten = eventProcessor.apply(new ReleaseKeyEvent(clock.get(), key));
                 eaten |= eatenPressedKeys.remove(key);
-            }
-            else if (type == CoreGraphics.flagsChanged && key.equals(Key.capslock)) {
-                // Quartz exposes Caps Lock as one state-change event, rather than a down/up pair.
-                // Mousemaster needs both halves internally, while macOS must receive the original
-                // state-change object unchanged when the press is not consumed.
-                eaten = eventProcessor.apply(new PressKeyEvent(clock.get(), key));
-                eventProcessor.apply(new ReleaseKeyEvent(clock.get(), key));
             }
             else if (type == CoreGraphics.flagsChanged && MacosVirtualKey.isModifier(key)) {
                 boolean press = MacosVirtualKey.modifierPressed(key,
                         CoreGraphics.INSTANCE.CGEventGetFlags(event));
+                MacosKeyRouting.Route route = press ?
+                        keyRouting.press(key, inputCaptureState.captured()) :
+                        keyRouting.release(key, inputCaptureState.captured());
+                if (press)
+                    inputCaptureState.keyPressed(key);
+                else
+                    inputCaptureState.keyReleased(key);
+                if (route == MacosKeyRouting.Route.OPERATING_SYSTEM)
+                    return event;
                 eaten = eventProcessor.apply(press ?
                         new PressKeyEvent(clock.get(), key) :
                         new ReleaseKeyEvent(clock.get(), key));
@@ -157,10 +222,68 @@ public final class MacosKeyboardEventTap {
         }
     }
 
+    private static boolean mouseMove(int type) {
+        return type == CoreGraphics.mouseMoved ||
+               type == CoreGraphics.leftMouseDragged ||
+               type == CoreGraphics.rightMouseDragged ||
+               type == CoreGraphics.otherMouseDragged;
+    }
+
+    void configureInputCapture(InputCaptureConfiguration configuration, App activeApp,
+                               boolean mousemasterIdle) {
+        inputCaptureState.configure(configuration, activeApp, mousemasterIdle);
+    }
+
+    void activeAppChanged(App activeApp) {
+        inputCaptureState.activeAppChanged(activeApp);
+    }
+
+    void mousemasterModeChanged(boolean idle) {
+        inputCaptureState.mousemasterModeChanged(idle);
+    }
+
+    private Pointer capsLockCallback(Pointer proxy, int type, Pointer event,
+                                     Pointer userInfo) {
+        try {
+            if (type == CoreGraphics.tapDisabledByTimeout ||
+                type == CoreGraphics.tapDisabledByUserInput) {
+                logger.warn("The macOS Caps Lock event tap was disabled; enabling it again");
+                CoreGraphics.INSTANCE.CGEventTapEnable(capsLockEventTap, true);
+                return event;
+            }
+            if (type != CoreGraphics.flagsChanged ||
+                CoreGraphics.INSTANCE.CGEventGetIntegerValueField(event,
+                        CoreGraphics.eventSourceUserData) == mousemasterEventMarker)
+                return event;
+            int virtualKey = (int) CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
+                    event, CoreGraphics.keyboardEventKeycode);
+            Key key = MacosVirtualKey.keyFromVirtualKey(virtualKey, keyboardLayout.get());
+            if (!Key.capslock.equals(key))
+                return event;
+            if (!capsLockMonitor.monitoringKeyboard()) {
+                if (!capsLockMonitorWarningLogged) {
+                    logger.warn("No physical keyboard is available to monitor Caps Lock; " +
+                            "passing Caps Lock through natively");
+                    capsLockMonitorWarningLogged = true;
+                }
+                return event;
+            }
+            capsLockMonitorWarningLogged = false;
+            return capsLockProcessor.quartzEvent() ? null : event;
+        }
+        catch (Throwable e) {
+            logger.error("Unable to process a macOS Caps Lock event", e);
+            return event;
+        }
+    }
+
     public void stop() {
         Pointer tap = eventTap;
+        Pointer capsTap = capsLockEventTap;
         if (tap != null)
             CoreFoundation.INSTANCE.CFMachPortInvalidate(tap);
+        if (capsTap != null)
+            CoreFoundation.INSTANCE.CFMachPortInvalidate(capsTap);
         Pointer loop = runLoop;
         if (loop != null)
             CoreFoundation.INSTANCE.CFRunLoopStop(loop);
@@ -177,12 +300,22 @@ public final class MacosKeyboardEventTap {
             CoreFoundation.INSTANCE.CFRelease(runLoopSource);
             runLoopSource = null;
         }
+        if (capsLockRunLoopSource != null) {
+            CoreFoundation.INSTANCE.CFRelease(capsLockRunLoopSource);
+            capsLockRunLoopSource = null;
+        }
         if (tap != null) {
             CoreFoundation.INSTANCE.CFRelease(tap);
             eventTap = null;
         }
+        if (capsTap != null) {
+            CoreFoundation.INSTANCE.CFRelease(capsTap);
+            capsLockEventTap = null;
+        }
+        capsLockMonitor.stop();
         runLoop = null;
         eatenPressedKeys.clear();
+        keyRouting.clear();
         thread = null;
     }
 }

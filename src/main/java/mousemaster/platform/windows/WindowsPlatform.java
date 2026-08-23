@@ -261,7 +261,8 @@ public class WindowsPlatform implements Platform {
                       ModeMap newModeMap,
                       ZoomManager zoomManager,
                       List<MousePositionListener> mousePositionListeners,
-                      KeyboardLayout activeKeyboardLayout) {
+                      KeyboardLayout activeKeyboardLayout,
+                      InputCaptureConfiguration inputCapture) {
         ModeMap oldModeMap = this.modeMap;
         Set<HintMeshConfiguration> oldHintMeshConfigurations = new HashSet<>();
         if (oldModeMap != null) {

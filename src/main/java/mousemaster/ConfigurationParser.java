@@ -367,6 +367,8 @@ public class ConfigurationParser {
         boolean logRedactKeys = false;
         boolean logToFile = false;
         boolean hideConsole = false;
+        Set<App> inputCaptureApps = Set.of();
+        List<Set<Key>> inputCaptureReleaseComboKeyGroups = List.of();
         ComboMoveDuration defaultComboMoveDuration =
                 new ComboMoveDuration(Duration.ZERO, null);
         Map<String, PositionHistoryConfiguration> positionHistoryConfigurationByName =
@@ -439,6 +441,15 @@ public class ConfigurationParser {
             }
             else if (propertyKey.equals("hide-console")) {
                 hideConsole = Boolean.parseBoolean(propertyValue);
+                continue;
+            }
+            else if (propertyKey.equals("input-capture.apps")) {
+                inputCaptureApps = parseInputCaptureApps(propertyValue, appAliases);
+                continue;
+            }
+            else if (propertyKey.equals("input-capture.release-combo")) {
+                inputCaptureReleaseComboKeyGroups =
+                        parseInputCaptureReleaseCombo(propertyValue, keyAliases, keyResolver);
                 continue;
             }
             else if (propertyKey.startsWith("variable.")) {
@@ -615,6 +626,10 @@ public class ConfigurationParser {
                                     .stream()
                                     .map(ModeBuilder::build)
                                     .collect(Collectors.toSet());
+        if (!inputCaptureApps.isEmpty() && inputCaptureReleaseComboKeyGroups.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "input-capture.release-combo is required when input-capture.apps is set");
+        }
         return new Configuration(positionHistoryConfigurationByName,
                 new ModeMap(modes), logLevel, logRedactKeys, logToFile, hideConsole,
                 forcedActiveAndConfigurationKeyboardLayouts.forcedActiveKeyboardLayout,
@@ -626,7 +641,40 @@ public class ConfigurationParser {
                 virtualKeyNames.initiallyPressed()
                                .stream()
                                .map(keyResolver::resolve)
-                               .collect(Collectors.toSet()));
+                               .collect(Collectors.toSet()),
+                new InputCaptureConfiguration(inputCaptureApps,
+                        inputCaptureReleaseComboKeyGroups));
+    }
+
+    private static Set<App> parseInputCaptureApps(String value,
+                                                   Map<String, AppAlias> appAliases) {
+        return appAliasPattern.matcher(value)
+                              .results()
+                              .map(result -> result.group(1) != null ?
+                                      result.group(1) : result.group(2))
+                              .flatMap(token -> {
+                                  AppAlias alias = appAliases.get(token);
+                                  return alias == null ? Stream.of(new App(token)) :
+                                          alias.apps().stream();
+                              })
+                              .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static List<Set<Key>> parseInputCaptureReleaseCombo(
+            String value, Map<String, KeyAlias> keyAliases, KeyResolver keyResolver) {
+        List<Set<Key>> groups = Arrays.stream(value.split("\\s+"))
+                                      .filter(Predicate.not(String::isBlank))
+                                      .map(token -> {
+                                          KeyAlias alias = keyAliases.get(token);
+                                          return alias == null ?
+                                                  Set.of(keyResolver.resolve(token)) :
+                                                  Set.copyOf(alias.keys());
+                                      })
+                                      .toList();
+        if (groups.isEmpty())
+            throw new IllegalArgumentException(
+                    "input-capture.release-combo must contain at least one key or key alias");
+        return groups;
     }
 
     private static List<Combo> deriveSelectCombosFromHintSelectionKeys(ModeBuilder mode,

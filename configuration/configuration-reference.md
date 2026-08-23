@@ -21,6 +21,7 @@
 - [Grid properties](#grid-properties)
 - [Grid commands](#grid-commands)
 - [App aliases](#app-aliases)
+- [Captured input applications](#captured-input-applications)
 - [Position history](#position-history)
 - [Target practice](#target-practice)
 - [Macros](#macros)
@@ -1120,6 +1121,29 @@ browser-mode.to.idle-mode=^{browserapp}
 In this example:
 - `_{browserapp}` is a precondition that is satisfied when any of the specified browsers is the active application
 - `^{browserapp}` is a precondition that is satisfied when none of the specified browsers is the active application
+
+## Captured input applications
+
+On macOS, remote desktops and games may disconnect the physical mouse from the local cursor and
+take ownership of keyboard input. Configure those applications and their host-release chord so
+Mousemaster can hand input over without relying on an application-specific implementation:
+
+```properties
+key-alias.capturemod=leftalt rightalt
+app-alias.captureapp=RemoteDesktop AnotherRemote
+input-capture.apps=captureapp
+input-capture.release-combo=leftctrl capturemod enter
+```
+
+- `input-capture.apps` accepts executable names and app aliases. When one is active and
+  Mousemaster becomes idle, new physical key presses pass through to the application.
+- `input-capture.release-combo` is a chord of keys or key aliases. The whole chord is passed
+  through. Once all of its keys are released, subsequent keys return to Mousemaster.
+- Relative physical mouse movement can also establish capture; absolute movement ends it.
+- Activating a Mousemaster mode returns new keys to Mousemaster.
+- A key press, its repeats, and its release always stay on the route selected for that press.
+
+`input-capture.release-combo` is required when `input-capture.apps` is set.
 
 ## Position history
 

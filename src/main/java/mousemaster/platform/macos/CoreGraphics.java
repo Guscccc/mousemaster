@@ -11,6 +11,7 @@ public interface CoreGraphics extends Library {
     CoreGraphics INSTANCE = Native.load("CoreGraphics", CoreGraphics.class);
 
     int hidEventTap = 0;
+    int annotatedSessionEventTap = 2;
     int headInsertEventTap = 0;
     int eventTapOptionDefault = 0;
 
@@ -23,6 +24,8 @@ public interface CoreGraphics extends Library {
     int keyboardEventAutorepeat = 8;
     int keyboardEventKeycode = 9;
     int mouseEventClickState = 1;
+    int mouseEventDeltaX = 4;
+    int mouseEventDeltaY = 5;
     int eventSourceUserData = 42;
 
     long eventFlagMaskShift = 0x00020000L;
@@ -63,7 +66,13 @@ public interface CoreGraphics extends Library {
         public double x;
         public double y;
 
+        public CGPoint() {
+        }
+
         public static class ByValue extends CGPoint implements Structure.ByValue {
+            public ByValue() {
+            }
+
             public ByValue(double x, double y) {
                 this.x = x;
                 this.y = y;
@@ -134,6 +143,8 @@ public interface CoreGraphics extends Library {
     void CGEventTapEnable(Pointer tap, boolean enable);
 
     long CGEventGetIntegerValueField(Pointer event, int field);
+
+    CGPoint.ByValue CGEventGetLocation(Pointer event);
 
     long CGEventGetFlags(Pointer event);
 
