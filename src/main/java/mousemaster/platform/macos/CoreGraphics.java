@@ -22,6 +22,7 @@ public interface CoreGraphics extends Library {
 
     int keyboardEventAutorepeat = 8;
     int keyboardEventKeycode = 9;
+    int mouseEventClickState = 1;
     int eventSourceUserData = 42;
 
     long eventFlagMaskShift = 0x00020000L;

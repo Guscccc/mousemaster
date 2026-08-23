@@ -15,6 +15,9 @@ public class MacosMouseController implements MouseController {
 
     private final CoreGraphics coreGraphics = CoreGraphics.INSTANCE;
     private final Set<Integer> pressedButtons = new LinkedHashSet<>();
+    private final MacosClickCounter clickCounter = new MacosClickCounter();
+    private final MacosMousePreferences.Click clickPreferences =
+            MacosMousePreferences.click();
 
     public QPoint findMousePosition() {
         return QCursor.pos();
@@ -67,9 +70,13 @@ public class MacosMouseController implements MouseController {
         CoreGraphics.CGPoint.ByValue point =
                 new CoreGraphics.CGPoint.ByValue(target.x(), target.y());
         coreGraphics.CGWarpMouseCursorPosition(point);
-        post(coreGraphics.CGEventCreateMouseEvent(null, moveEventType(), point,
-                pressedButtons.isEmpty() ? CoreGraphics.leftButton :
-                        pressedButtons.iterator().next()));
+        int button = pressedButtons.isEmpty() ? CoreGraphics.leftButton :
+                pressedButtons.iterator().next();
+        Pointer event = coreGraphics.CGEventCreateMouseEvent(null, moveEventType(), point,
+                button);
+        if (!pressedButtons.isEmpty())
+            setClickState(event, clickCounter.pressedCount(button));
+        post(event);
     }
 
     /** Warping accepts coordinates on no screen, so an off-screen target is brought back. */
@@ -127,13 +134,28 @@ public class MacosMouseController implements MouseController {
     }
 
     private void button(int type, int button, boolean press) {
+        QPoint position = findMousePosition();
+        int clickCount;
         if (press)
             pressedButtons.add(button);
         else
             pressedButtons.remove(button);
-        QPoint position = findMousePosition();
-        post(coreGraphics.CGEventCreateMouseEvent(null, type,
-                new CoreGraphics.CGPoint.ByValue(position.x(), position.y()), button));
+        if (press) {
+            clickCount = clickCounter.press(button, position.x(), position.y(),
+                    System.nanoTime(), clickPreferences.intervalNanos(),
+                    clickPreferences.maximumDistance());
+        }
+        else
+            clickCount = clickCounter.release(button);
+        Pointer event = coreGraphics.CGEventCreateMouseEvent(null, type,
+                new CoreGraphics.CGPoint.ByValue(position.x(), position.y()), button);
+        setClickState(event, clickCount);
+        post(event);
+    }
+
+    private void setClickState(Pointer event, int clickCount) {
+        coreGraphics.CGEventSetIntegerValueField(event, CoreGraphics.mouseEventClickState,
+                clickCount);
     }
 
     @Override
