@@ -658,6 +658,8 @@ mousemaster automatically uses the appropriate configuration based on the screen
 # Selection configuration
 key-alias.selectionkey=a b c d e f g h i j k l m n o p q r s t u v w x y z
 hint-mode.hint.selection-keys=selectionkey
+# Optional: Shift-modified variants become additional, distinct hint symbols.
+hint-mode.hint.shifted-selection-keys=a b c d
 hint-mode.hint.select=+selectionkey
 hint-mode.hint.undo=backspace
 hint-mode.to.normal-mode=+selectionkey
@@ -667,6 +669,12 @@ hint-mode.hint.label-override=plus
 ```
 
 - **`selection-keys`**: Keys that can be pressed to select hints
+- **`shifted-selection-keys`**: Adds a Shift-modified hint symbol for each listed
+  physical key. Every listed key must also appear in `selection-keys`. Unshifted
+  letters are rendered lowercase and shifted letters uppercase; US-QWERTY number
+  and punctuation keys use their shifted symbols (`1`/`!`, `[`/`{`, and so on).
+  `none` explicitly disables shifted symbols, which is useful in a mode that
+  inherits its hint configuration from another mode.
 - **`select`**: Combo that triggers hint selection. For example, if you want to be able to hold leftshift while pressing a hint selection key, then use `hint-mode.hint.select=_{none | leftshift} +selectionkey`
 - **`undo`**: Key combo to undo the last hint selection keystroke
 - **`to.<mode-name>`**: Use this syntax to specify which mode to switch to after a hint is selected (e.g., `hint-mode.to.normal-mode=+selectionkey`)

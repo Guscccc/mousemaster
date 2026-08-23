@@ -6556,6 +6556,7 @@
           "name": "<init>",
           "parameterTypes": [
             "java.util.List",
+            "java.util.List",
             "int"
           ]
         },
@@ -6565,6 +6566,10 @@
         },
         {
           "name": "selectionKeys",
+          "parameterTypes": []
+        },
+        {
+          "name": "shiftedSelectionKeys",
           "parameterTypes": []
         }
       ]

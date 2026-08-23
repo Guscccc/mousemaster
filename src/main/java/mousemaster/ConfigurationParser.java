@@ -94,6 +94,7 @@ public class ConfigurationParser {
                                         .mapToObj(c -> String.valueOf((char) c))
                                         .map(Key::ofName)
                                         .toList())
+                .shiftedSelectionKeys(List.of())
                 .rowKeyOffset(0);
         HintMeshStyleBuilder hintMeshStyleBuilder =
                 hintMesh.style(AnyViewportFilter.ANY_VIEWPORT_FILTER);
@@ -2626,6 +2627,7 @@ public class ConfigurationParser {
             case "layout-row-oriented" -> ModePropertyHandler.of(prefix.append("type", "gridLayoutByFilter", "layoutRowOriented"), v -> Boolean.parseBoolean(v), v -> hintMeshBuilder.type().gridLayout(viewportFilter).layoutRowOriented(v));
             // Key properties (viewport-filtered)
             case "selection-keys" -> ModePropertyHandler.of(prefix.append("keysByFilter", "selectionKeys"), v -> parseHintKeys(v, keyAliases, keyResolver), v -> hintMeshBuilder.keys(viewportFilter).selectionKeys(v));
+            case "shifted-selection-keys" -> ModePropertyHandler.of(prefix.append("keysByFilter", "shiftedSelectionKeys"), v -> parseOptionalHintKeys(v, keyAliases, keyResolver), v -> hintMeshBuilder.keys(viewportFilter).shiftedSelectionKeys(v));
             case "row-key-offset" -> ModePropertyHandler.of(prefix.append("keysByFilter", "rowKeyOffset"), v -> parseUnsignedInteger(v, 0, 1_000), v -> hintMeshBuilder.keys(viewportFilter).rowKeyOffset(v));
             // Style: main font
             case "font-name" -> ModePropertyHandler.of(prefix.append("styleByFilter", "fontStyle", "defaultFontStyle", "name"), v -> v, v -> hintMeshBuilder.style(viewportFilter).fontStyle().defaultFontStyle().name(v));
@@ -2956,6 +2958,13 @@ public class ConfigurationParser {
                     "Invalid hint keys " + propertyValue +
                     ": at least two keys are required");
         return hintKeys;
+    }
+
+    private static List<Key> parseOptionalHintKeys(String propertyValue,
+                                                   Map<String, KeyAlias> keyAliases,
+                                                   KeyResolver keyResolver) {
+        return propertyValue.equals("none") ? List.of() :
+                parseHintKeys(propertyValue, keyAliases, keyResolver);
     }
 
     private static HintMeshType.HintMeshTypeType parseHintMeshTypeType(String propertyKey,
@@ -3446,6 +3455,11 @@ public class ConfigurationParser {
                             filter))
                         childKeys.selectionKeys(parentKeys.selectionKeys());
                     if (!childDoesNotNeedParentProperty(
+                            HintMeshKeysBuilder::shiftedSelectionKeys,
+                            childKeysByFilter, filter))
+                        childKeys.shiftedSelectionKeys(
+                                parentKeys.shiftedSelectionKeys());
+                    if (!childDoesNotNeedParentProperty(
                             HintMeshKeysBuilder::rowKeyOffset, childKeysByFilter,
                             filter))
                         childKeys.rowKeyOffset(parentKeys.rowKeyOffset());
@@ -3928,7 +3942,7 @@ public class ConfigurationParser {
         public Map<Combo, List<Command>> commandsByCombo() {
             Map<Combo, List<Command>> commandsByCombo = new LinkedHashMap<>();
             if (hintSelectCombos != null)
-                add(commandsByCombo, hintSelectCombos.stream().collect(Collectors.toMap(Function.identity(), combo -> List.of(new SelectHintKey()))));
+                add(commandsByCombo, hintSelectCombos.stream().collect(Collectors.toMap(Function.identity(), combo -> List.of(new SelectHintKey(false)))));
             if (hintUnselectCombos != null)
                 add(commandsByCombo, hintUnselectCombos.stream().collect(Collectors.toMap(Function.identity(), combo -> List.of(new UnselectHintKey()))));
             add(commandsByCombo, to.builder);

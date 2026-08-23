@@ -264,7 +264,7 @@ public class HintManager implements ModeListener, MousePositionListener {
         List<Key> selectionKeys =
                 hintMeshConfiguration.keysByFilter()
                                      .get(newScreenFilter)
-                                     .selectionKeys();
+                                     .resolvedSelectionKeys();
         if (hintJustSelected) {
             if (sameMode &&
                 !(hintMeshConfiguration.type() instanceof HintMeshType.HintPositionHistory)) {
@@ -400,7 +400,8 @@ public class HintManager implements ModeListener, MousePositionListener {
                                         .flatMap(Collection::stream)
                                         .collect(Collectors.toSet());
         List<Key> newSelectionKeys =
-                hintMeshConfiguration.keysByFilter().get(newScreenFilter).selectionKeys();
+                hintMeshConfiguration.keysByFilter().get(newScreenFilter)
+                                     .resolvedSelectionKeys();
         hintMeshStates.put(new HintMeshKey(hintMeshConfiguration.type(), newSelectionKeys,
                         newMode.zoom()),
                 new HintMeshState(newHintMesh, lastSelectedHintPoint));
@@ -697,7 +698,7 @@ public class HintManager implements ModeListener, MousePositionListener {
                                                  .sum();
             HintMeshKeys hintMeshKeys =
                     hintMeshConfiguration.keysByFilter().get(screenFilter);
-            List<Key> selectionKeys = hintMeshKeys.selectionKeys();
+            List<Key> selectionKeys = hintMeshKeys.resolvedSelectionKeys();
             int rowKeyOffset = hintMeshKeys.rowKeyOffset();
             List<Hint> hints = new ArrayList<>();
             int beginSubgridIndex = 0;
@@ -751,7 +752,7 @@ public class HintManager implements ModeListener, MousePositionListener {
             List<Hint> hints = new ArrayList<>(hintCount);
             HintMeshKeys hintMeshKeys =
                     hintMeshConfiguration.keysByFilter().get(screenFilter);
-            List<Key> selectionKeys = hintMeshKeys.selectionKeys();
+            List<Key> selectionKeys = hintMeshKeys.resolvedSelectionKeys();
             Set<Integer> prefixLengths = new HashSet<>();
             int rowKeyOffset = hintMeshKeys.rowKeyOffset();
             for (Point point : positions) {
@@ -804,7 +805,7 @@ public class HintManager implements ModeListener, MousePositionListener {
                     new HintMeshKey(hintMeshConfiguration.type(),
                             hintMeshConfiguration.keysByFilter()
                                                  .get(screenFilter)
-                                                 .selectionKeys(),
+                                                 .resolvedSelectionKeys(),
                             zoomConfiguration));
             if (previousHintMeshState != null &&
                 previousHintMeshState.hintMesh.hints()
@@ -822,7 +823,7 @@ public class HintManager implements ModeListener, MousePositionListener {
                               Set<Integer> prefixLengths, List<Hint> hints) {
         HintMeshKeys hintMeshKeys =
                 hintMeshConfiguration.keysByFilter().get(screenFilter);
-        List<Key> selectionKeys = hintMeshKeys.selectionKeys();
+        List<Key> selectionKeys = hintMeshKeys.resolvedSelectionKeys();
         int rowKeyOffset = hintMeshKeys.rowKeyOffset();
         for (int i = 0; i < uiElements.size(); i++) {
             UiElement element = uiElements.get(i);
@@ -1294,7 +1295,7 @@ public class HintManager implements ModeListener, MousePositionListener {
                                .build();
             HintMeshKey hintMeshKey =
                     new HintMeshKey(hintMeshConfiguration.type(),
-                            hintMeshKeys.selectionKeys(),
+                            hintMeshKeys.resolvedSelectionKeys(),
                             currentMode.zoom());
             hintMeshStates.put(
                     hintMeshKey,
@@ -1313,17 +1314,24 @@ public class HintManager implements ModeListener, MousePositionListener {
     }
 
     public void selectHintKey(Key key) {
+        selectHintKey(key, false);
+    }
+
+    public void selectHintKey(Key physicalKey, boolean shiftPressed) {
         if (pendingUiHintQuery != null) {
             lastHintCommandSupercedesOtherCommands = true;
             return;
         }
-        if (key == null)
+        if (physicalKey == null)
             return;
         HintMeshConfiguration hintMeshConfiguration = currentMode.hintMesh();
         if (!hintMeshConfiguration.enabled())
             return;
         HintMeshKeys hintMeshKeys = hintMeshConfiguration.keysByFilter()
                                                          .get(screenFilter);
+        Key key = hintMeshKeys.resolveSelectionKey(physicalKey, shiftPressed);
+        if (key == null)
+            return;
         if (hintJustSelected)
             return;
         if (!selectionKeySubset.contains(key)) {
@@ -1378,7 +1386,7 @@ public class HintManager implements ModeListener, MousePositionListener {
                     hintMesh.builder().selectedKeySequence(newSelectedKeySequence).build();
             HintMeshKey hintMeshKey =
                     new HintMeshKey(hintMeshConfiguration.type(),
-                            hintMeshKeys.selectionKeys(), currentMode.zoom());
+                            hintMeshKeys.resolvedSelectionKeys(), currentMode.zoom());
             hintMeshStates.put(
                     hintMeshKey,
                     new HintMeshState(

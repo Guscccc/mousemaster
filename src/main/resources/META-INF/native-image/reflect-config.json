@@ -804,7 +804,7 @@
 {
   "name":"mousemaster.HintMeshKeys",
   "allRecordComponents":true,
-  "methods":[{"name":"<init>","parameterTypes":["java.util.List","int"] }, {"name":"rowKeyOffset","parameterTypes":[] }, {"name":"selectionKeys","parameterTypes":[] }]
+  "methods":[{"name":"<init>","parameterTypes":["java.util.List","java.util.List","int"] }, {"name":"rowKeyOffset","parameterTypes":[] }, {"name":"selectionKeys","parameterTypes":[] }, {"name":"shiftedSelectionKeys","parameterTypes":[] }]
 },
 {
   "name":"mousemaster.HintMeshStyle",

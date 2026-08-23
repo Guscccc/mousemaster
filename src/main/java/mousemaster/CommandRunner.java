@@ -144,7 +144,8 @@ public class CommandRunner {
 
             case Noop noop -> {}
 
-            case SelectHintKey selectHintKey -> hintManager.selectHintKey(eventKey);
+            case SelectHintKey selectHintKey ->
+                    hintManager.selectHintKey(eventKey, selectHintKey.shifted());
             case UnselectHintKey unselectHintKey -> hintManager.unselectHintKey();
             // @formatter:on
         }

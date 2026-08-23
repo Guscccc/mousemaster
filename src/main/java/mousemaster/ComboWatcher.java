@@ -1185,7 +1185,9 @@ public class ComboWatcher {
             Command command = commands.get(i);
             if (command instanceof Command.SelectHintKey ||
                 command instanceof Command.UnselectHintKey) {
-                commandRunner.run(command, lastEventKey);
+                Command commandToRun = command instanceof Command.SelectHintKey ?
+                        new Command.SelectHintKey(shiftPressed()) : command;
+                commandRunner.run(commandToRun, lastEventKey);
                 commands.remove(i);
                 i--;
                 if (hintManager.pollLastHintCommandSupercedesOtherCommands())
@@ -1279,6 +1281,11 @@ public class ComboWatcher {
             }
         }
         commandsWaitingForAtomicCommandToComplete.addAll(commands);
+    }
+
+    private boolean shiftPressed() {
+        return currentlyPressedComboKeys.contains(Key.leftshift) ||
+               currentlyPressedComboKeys.contains(Key.rightshift);
     }
 
     private Set<Key> findSatisfiedPressedPreconditionKeys(Combo combo,
