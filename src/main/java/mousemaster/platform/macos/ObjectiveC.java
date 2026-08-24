@@ -26,6 +26,11 @@ public interface ObjectiveC extends Library {
 
     void objc_registerClassPair(Pointer cls);
 
+    /** The pool used by the Objective-C compiler for an {@code @autoreleasepool} block. */
+    Pointer objc_autoreleasePoolPush();
+
+    void objc_autoreleasePoolPop(Pointer context);
+
     boolean class_addMethod(Pointer cls, Pointer selector, Pointer implementation,
                             String types);
 

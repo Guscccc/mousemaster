@@ -15,6 +15,7 @@ import mousemaster.ModeMap;
 import mousemaster.MouseManager;
 import mousemaster.MousePositionListener;
 import mousemaster.Platform;
+import mousemaster.Point;
 import mousemaster.QtManager;
 import mousemaster.ResolvedKeyMacroMove;
 import mousemaster.RuntimeMacroManager;
@@ -27,7 +28,6 @@ import mousemaster.platform.MouseController;
 import mousemaster.platform.Overlay;
 import mousemaster.platform.Screens;
 import mousemaster.platform.UiAutomation;
-import io.qt.core.QPoint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import sun.misc.Signal;
@@ -77,7 +77,7 @@ public class MacosPlatform implements Platform {
     private List<MousePositionListener> mousePositionListeners;
     private ModeMap modeMap;
     private ZoomManager zoomManager;
-    private QPoint lastMousePosition;
+    private Point lastMousePosition;
     private boolean wasPressingPhysicalButton;
     private Thread simulationThread;
     private volatile boolean shutdown;
@@ -210,11 +210,11 @@ public class MacosPlatform implements Platform {
 
     @Override
     public void sleep() throws InterruptedException {
-        QPoint mousePosition = mouse.findMousePosition();
+        Point mousePosition = mouse.findMousePosition();
         if (!mousePosition.equals(lastMousePosition)) {
             lastMousePosition = mousePosition;
             for (MousePositionListener listener : mousePositionListeners)
-                listener.mouseMoved(mousePosition.x(), mousePosition.y());
+                listener.mouseMoved((int) mousePosition.x(), (int) mousePosition.y());
             overlay.mouseMoved(mousePosition);
         }
         // So that a shift click works while shift is being eaten. The Windows mouse hook
@@ -263,9 +263,10 @@ public class MacosPlatform implements Platform {
         if (!newHintMeshConfigurations.equals(oldHintMeshConfigurations))
             overlay.preWarmFontsAndWindows(newHintMeshConfigurations);
         this.modeMap = newModeMap;
-        QPoint mousePosition = mouse.findMousePosition();
+        Point mousePosition = mouse.findMousePosition();
         mousePositionListeners.forEach(
-                listener -> listener.mouseMoved(mousePosition.x(), mousePosition.y()));
+                listener -> listener.mouseMoved(
+                        (int) mousePosition.x(), (int) mousePosition.y()));
         overlay.setMessagePump(QtManager::processEvents);
         keyboardEventTap.configureInputCapture(inputCapture, activeAppFinder.activeApp(),
                 mousemasterIdle);

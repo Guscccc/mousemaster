@@ -6,6 +6,7 @@ import io.qt.core.QRect;
 import io.qt.gui.QCursor;
 import io.qt.gui.QGuiApplication;
 import io.qt.gui.QScreen;
+import mousemaster.Point;
 import mousemaster.platform.MouseController;
 
 import java.util.LinkedHashSet;
@@ -19,8 +20,17 @@ public class MacosMouseController implements MouseController {
     private final MacosMousePreferences.Click clickPreferences =
             MacosMousePreferences.click();
 
-    public QPoint findMousePosition() {
-        return QCursor.pos();
+    public Point findMousePosition() {
+        // QCursor.pos() returns a native-backed Qt Jambi value. The polling loop calls this up
+        // to one hundred times per second, so copy it to an ordinary Java value and release the
+        // wrapper immediately instead of waiting for a native-image GC cycle.
+        QPoint position = QCursor.pos();
+        try {
+            return new Point(position.x(), position.y());
+        }
+        finally {
+            position.dispose();
+        }
     }
 
     /**
@@ -52,8 +62,8 @@ public class MacosMouseController implements MouseController {
         long deltaY = (long) dy * (yForward ? 1 : -1);
         if (deltaX == 0 && deltaY == 0)
             return;
-        QPoint position = findMousePosition();
-        moveTo(position.x() + deltaX, position.y() + deltaY);
+        Point position = findMousePosition();
+        moveTo((long) position.x() + deltaX, (long) position.y() + deltaY);
     }
 
     @Override
@@ -66,7 +76,7 @@ public class MacosMouseController implements MouseController {
      * selection, so the matching move event is posted too.
      */
     private void moveTo(long x, long y) {
-        QPoint target = onScreen(x, y);
+        Point target = onScreen(x, y);
         CoreGraphics.CGPoint.ByValue point =
                 new CoreGraphics.CGPoint.ByValue(target.x(), target.y());
         coreGraphics.CGWarpMouseCursorPosition(point);
@@ -80,17 +90,32 @@ public class MacosMouseController implements MouseController {
     }
 
     /** Warping accepts coordinates on no screen, so an off-screen target is brought back. */
-    private QPoint onScreen(long x, long y) {
-        QPoint target = new QPoint((int) x, (int) y);
-        if (QGuiApplication.screenAt(target) != null)
+    private Point onScreen(long x, long y) {
+        Point target = new Point((int) x, (int) y);
+        if (screenAt(target) != null)
             return target;
-        QScreen screen = QGuiApplication.screenAt(findMousePosition());
+        QScreen screen = screenAt(findMousePosition());
         if (screen == null)
             screen = QGuiApplication.primaryScreen();
         QRect geometry = screen.geometry();
-        return new QPoint(
-                Math.clamp(target.x(), geometry.left(), geometry.right()),
-                Math.clamp(target.y(), geometry.top(), geometry.bottom()));
+        try {
+            return new Point(
+                    Math.clamp((int) target.x(), geometry.left(), geometry.right()),
+                    Math.clamp((int) target.y(), geometry.top(), geometry.bottom()));
+        }
+        finally {
+            geometry.dispose();
+        }
+    }
+
+    private static QScreen screenAt(Point point) {
+        QPoint qtPoint = new QPoint((int) point.x(), (int) point.y());
+        try {
+            return QGuiApplication.screenAt(qtPoint);
+        }
+        finally {
+            qtPoint.dispose();
+        }
     }
 
     private int moveEventType() {
@@ -134,14 +159,14 @@ public class MacosMouseController implements MouseController {
     }
 
     private void button(int type, int button, boolean press) {
-        QPoint position = findMousePosition();
+        Point position = findMousePosition();
         int clickCount;
         if (press)
             pressedButtons.add(button);
         else
             pressedButtons.remove(button);
         if (press) {
-            clickCount = clickCounter.press(button, position.x(), position.y(),
+            clickCount = clickCounter.press(button, (int) position.x(), (int) position.y(),
                     System.nanoTime(), clickPreferences.intervalNanos(),
                     clickPreferences.maximumDistance());
         }

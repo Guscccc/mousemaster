@@ -29,18 +29,29 @@ public class MacosActiveAppFinder implements ActiveAppFinder {
 
     @Override
     public App activeApp() {
-        // An application coming to the front is frontmost for a poll or two before it resolves
-        // to a name, and no alias matches an empty one: the application before it is the better
-        // answer than none at all.
-        String name = frontmostExecutableName();
-        App app = name.isEmpty() && lastApp != null ? lastApp : new App(name);
-        if (!Objects.equals(app, lastApp)) {
-            logger.debug(lastApp == null ? "Detected active app " + app.executableName() :
-                    "Detected active app change from " + lastApp.executableName() +
-                    " to " + app.executableName());
-            lastApp = app;
+        // NSWorkspace and NSRunningApplication return autoreleased objects. This poll runs on
+        // a Java-created loop rather than an AppKit event-loop turn, so AppKit does not provide
+        // a surrounding pool for it. Without one, every poll remains allocated for the life of
+        // the process.
+        Pointer pool = objectiveC.objc_autoreleasePoolPush();
+        try {
+            // An application coming to the front is frontmost for a poll or two before it
+            // resolves to a name, and no alias matches an empty one: the application before it
+            // is the better answer than none at all.
+            String name = frontmostExecutableName();
+            App app = name.isEmpty() && lastApp != null ? lastApp : new App(name);
+            if (!Objects.equals(app, lastApp)) {
+                logger.debug(lastApp == null ?
+                        "Detected active app " + app.executableName() :
+                        "Detected active app change from " + lastApp.executableName() +
+                        " to " + app.executableName());
+                lastApp = app;
+            }
+            return app;
         }
-        return app;
+        finally {
+            objectiveC.objc_autoreleasePoolPop(pool);
+        }
     }
 
     private String frontmostExecutableName() {

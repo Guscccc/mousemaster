@@ -1,6 +1,5 @@
 package mousemaster.platform.macos;
 
-import io.qt.core.QPoint;
 import mousemaster.Grid;
 import mousemaster.Hint;
 import mousemaster.HintMesh;
@@ -129,7 +128,7 @@ public class MacosOverlay implements Overlay {
                              boolean renderAsCursor, boolean includeCursorGlyph) {
         if (indicatorRenderer == null)
             createIndicatorWindow();
-        QPoint mousePosition = mouse.findMousePosition();
+        Point mousePosition = mouse.findMousePosition();
         indicatorRenderer.setIndicator(indicator, fadeAnimationEnabled,
                 fadeAnimationDuration, allowFade, cursorRectangle(mousePosition),
                 MacosCursor.visualCenter(), MacosScreens.findActiveScreen(mousePosition), null);
@@ -141,20 +140,20 @@ public class MacosOverlay implements Overlay {
             indicatorRenderer.hide(allowFade);
     }
 
-    public void mouseMoved(QPoint mousePosition) {
+    public void mouseMoved(Point mousePosition) {
         reposition(mousePosition);
     }
 
-    private void reposition(QPoint mousePosition) {
+    private void reposition(Point mousePosition) {
         if (indicatorRenderer == null || indicatorRenderer.currentIndicator() == null)
             return;
         indicatorRenderer.reposition(cursorRectangle(mousePosition), MacosCursor.visualCenter(),
                 MacosScreens.findActiveScreen(mousePosition), null);
     }
 
-    private static Rectangle cursorRectangle(QPoint mousePosition) {
+    private static Rectangle cursorRectangle(Point mousePosition) {
         Point size = MacosCursor.size();
-        return new Rectangle(mousePosition.x(), mousePosition.y(), (int) size.x(),
+        return new Rectangle((int) mousePosition.x(), (int) mousePosition.y(), (int) size.x(),
                 (int) size.y());
     }
 

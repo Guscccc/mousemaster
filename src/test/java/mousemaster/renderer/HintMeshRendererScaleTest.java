@@ -23,4 +23,13 @@ class HintMeshRendererScaleTest {
         assertEquals(20d, standard.width());
         assertEquals(30d, standard.height());
     }
+
+    @Test
+    void estimatesNativePixmapBackingMemory() {
+        assertEquals(2048L * 1152 * 4,
+                HintMeshRenderer.estimatedPixmapBytes(2048, 1152, 32));
+        assertEquals(100L * 50 * 3,
+                HintMeshRenderer.estimatedPixmapBytes(100, 50, 24));
+        assertEquals(0, HintMeshRenderer.estimatedPixmapBytes(0, 50, 32));
+    }
 }

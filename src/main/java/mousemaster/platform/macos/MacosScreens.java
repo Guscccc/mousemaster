@@ -4,6 +4,7 @@ import io.qt.core.QPoint;
 import io.qt.core.QRect;
 import io.qt.gui.QGuiApplication;
 import io.qt.gui.QScreen;
+import mousemaster.Point;
 import mousemaster.Rectangle;
 import mousemaster.Screen;
 import mousemaster.platform.Screens;
@@ -29,17 +30,29 @@ public class MacosScreens implements Screens {
         return Rectangle.union(screens().stream().map(Screen::rectangle).toList());
     }
 
-    public static Screen findActiveScreen(QPoint point) {
-        QScreen qScreen = QGuiApplication.screenAt(point);
+    public static Screen findActiveScreen(Point point) {
+        QPoint qtPoint = new QPoint((int) point.x(), (int) point.y());
+        QScreen qScreen;
+        try {
+            qScreen = QGuiApplication.screenAt(qtPoint);
+        }
+        finally {
+            qtPoint.dispose();
+        }
         return screen(qScreen == null ? QGuiApplication.primaryScreen() : qScreen);
     }
 
     private static Screen screen(QScreen qScreen) {
         QRect geometry = qScreen.geometry();
-        return new Screen(
-                new Rectangle(geometry.x(), geometry.y(), geometry.width(),
-                        geometry.height()),
-                (int) qScreen.logicalDotsPerInch(), qScreen.devicePixelRatio());
+        try {
+            return new Screen(
+                    new Rectangle(geometry.x(), geometry.y(), geometry.width(),
+                            geometry.height()),
+                    (int) qScreen.logicalDotsPerInch(), qScreen.devicePixelRatio());
+        }
+        finally {
+            geometry.dispose();
+        }
     }
 
 }

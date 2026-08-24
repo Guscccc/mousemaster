@@ -28,9 +28,18 @@ public final class HintMeshRenderer {
     private static final Logger logger = LoggerFactory.getLogger(HintMeshRenderer.class);
 
     private static final long SLOW_PAINT_MS = 5;
+    private static final long MAX_HINT_MESH_PIXMAP_CACHE_BYTES = 256L * 1024 * 1024;
+    private static final long MAX_OUTLINE_IMAGE_CACHE_BYTES = 64L * 1024 * 1024;
 
-    private final Map<HintMesh, PixmapAndPosition> hintMeshPixmaps = new HashMap<>();
-    private final Map<HintMesh, Map<List<Key>, QRect>> hintBoxGeometriesByHintMeshKey = new HashMap<>();
+    private final Map<HintMesh, Map<List<Key>, QRect>> hintBoxGeometriesByHintMeshKey =
+            new HashMap<>();
+    private final WeightedLruCache<HintMesh, PixmapAndPosition> hintMeshPixmaps =
+            new WeightedLruCache<>(MAX_HINT_MESH_PIXMAP_CACHE_BYTES,
+                    PixmapAndPosition::estimatedBytes,
+                    pixmapAndPosition -> pixmapAndPosition.pixmap().dispose(),
+                    this::hintMeshPixmapEvicted);
+    private long hintMeshPixmapCacheHits;
+    private long hintMeshPixmapCacheMisses;
     private boolean hintMeshEndAnimation;
     /**
      * Building the hint window is expensive and when it is done from the keyboard hook,
@@ -227,18 +236,31 @@ public final class HintMeshRenderer {
     }
 
     public void flushCache() {
-        for (PixmapAndPosition pixmapAndPosition : hintMeshPixmaps.values())
-            pixmapAndPosition.pixmap().dispose();
         hintMeshPixmaps.clear();
         for (Map<List<Key>, QRect> hintBoxGeometries : hintBoxGeometriesByHintMeshKey.values())
-            for (QRect hintBoxGeometry : hintBoxGeometries.values())
-                hintBoxGeometry.dispose();
+            disposeHintBoxGeometries(hintBoxGeometries);
         hintBoxGeometriesByHintMeshKey.clear();
         for (HintMeshWindow hintMeshWindow : hintMeshWindows.values())
             hintMeshWindow.lastHintMeshKeyReference().set(null);
         HintLabel.clearOutlineCache();
         QtHintFont.clearCaches();
         QtColorUtil.clearCaches();
+    }
+
+    private static void disposeHintBoxGeometries(
+            Map<List<Key>, QRect> hintBoxGeometries) {
+        if (hintBoxGeometries == null)
+            return;
+        for (QRect hintBoxGeometry : hintBoxGeometries.values())
+            hintBoxGeometry.dispose();
+    }
+
+    private void hintMeshPixmapEvicted(HintMesh hintMesh,
+                                       PixmapAndPosition pixmapAndPosition) {
+        disposeHintBoxGeometries(hintBoxGeometriesByHintMeshKey.remove(hintMesh));
+        if (!preWarming)
+            logger.debug("Evicted hint mesh pixmap " + pixmapAndPosition +
+                         "; selected depth " + hintMesh.selectedKeySequence().size());
     }
 
     public void preWarmHintMesh(HintMesh hintMesh, Zoom zoom, Set<Screen> screens) {
@@ -724,6 +746,12 @@ public final class HintMeshRenderer {
         PixmapAndPosition pixmapAndPosition =
                 matchBoxPixmap != null ? matchBoxPixmap :
                         hintMeshPixmaps.get(hintMeshKey);
+        if (matchBoxPixmap == null) {
+            if (pixmapAndPosition == null)
+                hintMeshPixmapCacheMisses++;
+            else
+                hintMeshPixmapCacheHits++;
+        }
         boolean isHintGrid = hintMeshWindow.hints().getFirst().cellWidth() != -1;
         QWidget newContainer;
         if (pixmapAndPosition != null) {
@@ -1720,7 +1748,8 @@ public final class HintMeshRenderer {
         dropOverlappingDecorationLabels(hintBoxes, areaBox,
                 style.fontStyle().defaultFontStyle().opacity() != 0,
                 subDecorationStyles, areaDecorationStyles, containerWidth, containerHeight);
-        hintBoxGeometriesByHintMeshKey.put(hintMeshKey, hintBoxGeometries);
+        disposeHintBoxGeometries(
+                hintBoxGeometriesByHintMeshKey.put(hintMeshKey, hintBoxGeometries));
         return hintBoxes;
     }
 
@@ -1846,8 +1875,12 @@ public final class HintMeshRenderer {
         hintMeshPixmaps.put(hintMeshKey, pixmapAndPosition);
         if (!preWarming)
             logger.debug("Cached hint mesh pixmap " + pixmapAndPosition + " in " +
-                     (long) ((System.nanoTime() - before) / 1e6) + "ms, cache size is " +
-                     hintMeshPixmaps.size());
+                         (long) ((System.nanoTime() - before) / 1e6) + "ms; " +
+                         hintMeshPixmaps.size() + " entries, estimated " +
+                         hintMeshPixmaps.weight() / (1024 * 1024) + " MiB, " +
+                         hintMeshPixmapCacheHits + " hits/" + hintMeshPixmapCacheMisses +
+                         " misses, " + HintLabel.outlineCacheSize() + " outline rasters (" +
+                         HintLabel.outlineCacheWeight() / 1024 + " KiB)");
         // Turn the live container into a pixmap label in place, so a later crop clips the pixmap
         // (smooth) rather than masking the live widget. In place means the shown widget never
         // changes, so there is no blank frame. The label layers are now in the pixmap, so drop them.
@@ -1870,6 +1903,10 @@ public final class HintMeshRenderer {
                 layer.setParent(null);
                 disposeWidget(layer);
             }
+        // The flattened pixmap now owns the label pixels. Keeping thousands of
+        // per-label outline rasters after that only multiplies native memory when
+        // hint styles or selected prefixes produce another mesh.
+        HintLabel.clearOutlineCache();
     }
 
     private List<Hint> trimmedHints(List<Hint> hints,
@@ -1898,10 +1935,23 @@ public final class HintMeshRenderer {
     /** boxes is the live box layer's boxes for a morphing grid, redrawn on a cache hit; null otherwise. */
     private record PixmapAndPosition(QPixmap pixmap, int x, int y, List<HintBox> boxes,
                                      HintMesh originalHintMesh, int windowX, int windowY) {
+        long estimatedBytes() {
+            return estimatedPixmapBytes(pixmap.width(), pixmap.height(), pixmap.depth());
+        }
+
         @Override
         public String toString() {
             return pixmap.width() + "x" + pixmap.height() + " at (" + x + ", " + y + ")";
         }
+    }
+
+    static long estimatedPixmapBytes(int width, int height, int depthBits) {
+        if (width <= 0 || height <= 0 || depthBits <= 0)
+            return 0;
+        long bytesPerPixel = Math.max(1, ((long) depthBits + 7) / 8);
+        long pixels = (long) width * height;
+        return pixels > Long.MAX_VALUE / bytesPerPixel ?
+                Long.MAX_VALUE : pixels * bytesPerPixel;
     }
 
     private int hintRoundedX(double centerX, double cellWidth,
@@ -2472,12 +2522,22 @@ public final class HintMeshRenderer {
 
         /** Refilled by every outline paint; painting is single-threaded. */
         private static final QPainterPath outlinePath = new QPainterPath();
-        private static final Map<OutlineKey, OutlineImage> outlineImages = new HashMap<>();
+        private static final WeightedLruCache<OutlineKey, OutlineImage> outlineImages =
+                new WeightedLruCache<>(MAX_OUTLINE_IMAGE_CACHE_BYTES,
+                        outline -> outline.image().sizeInBytes(),
+                        outline -> outline.image().dispose(),
+                        (key, outline) -> {});
 
         static void clearOutlineCache() {
-            for (OutlineImage outline : outlineImages.values())
-                outline.image().dispose();
             outlineImages.clear();
+        }
+
+        static int outlineCacheSize() {
+            return outlineImages.size();
+        }
+
+        static long outlineCacheWeight() {
+            return outlineImages.weight();
         }
 
         /** A glyph and where it sits in the label it belongs to. */
@@ -2747,19 +2807,21 @@ public final class HintMeshRenderer {
                             keyText.y() - top));
             // Building and stroking a glyph outline costs ~85us, and a hint mesh draws the same
             // handful of labels over and over, so each is rasterized once and blitted after.
-            OutlineImage outline = outlineImages.computeIfAbsent(
-                    new OutlineKey(glyphs, outlineColor.rgba(),
-                            qtFontStyle.outlineThickness()),
-                    key -> {
-                        // One path, stroked once: a path per glyph would stroke overlapping
-                        // glyphs twice.
-                        outlinePath.clear();
-                        for (GlyphPlacement glyph : key.glyphs())
-                            qtFontStyle.addTextPath(outlinePath, glyph.text(), glyph.x(),
-                                    glyph.y());
-                        return renderOutline(outlinePath, outlineColor,
-                                qtFontStyle.outlineThickness());
-                    });
+            OutlineKey outlineKey = new OutlineKey(glyphs, outlineColor.rgba(),
+                    qtFontStyle.outlineThickness());
+            OutlineImage outline = outlineImages.get(outlineKey);
+            if (outline == null) {
+                // One path, stroked once: a path per glyph would stroke overlapping
+                // glyphs twice.
+                outlinePath.clear();
+                for (GlyphPlacement glyph : outlineKey.glyphs())
+                    qtFontStyle.addTextPath(outlinePath, glyph.text(), glyph.x(),
+                            glyph.y());
+                outline = renderOutline(outlinePath, outlineColor,
+                        qtFontStyle.outlineThickness());
+                if (outline != null)
+                    outlineImages.put(outlineKey, outline);
+            }
             if (outline != null)
                 painter.drawImage(outline.x(), outline.y(), outline.image());
         }
