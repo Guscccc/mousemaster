@@ -1274,6 +1274,22 @@ normal-mode.target-practice=+leftalt +targetpractice | _{leftalt} +targetpractic
 
 The bundled configurations bind this to _leftalt + capslock_. If the target practice overlay is already open, running the same command closes it. When the target practice overlay opens and `target-practice-mode=normal-mode` is configured, Mousemaster also switches into `target-practice-mode` so the normal `f` hint shortcut works while training. The practice overlay does not capture practice-specific keyboard shortcuts, so your regular Mousemaster bindings remain in charge.
 
+The `target-benchmark` command opens the same overlay in a two-round comparison mode.
+It presents a matched path first for the physical mouse and then a horizontally
+mirrored copy for Mousemaster, preserving target sizes and travel distances without
+giving the second round the exact locations in advance. Each round begins at an
+untimed target labeled `S`, and the completed session reports timing and center-error
+results side by side. For example:
+
+```properties
+target-practice.benchmark-trials=40
+idle-mode.target-benchmark=_{leftalt leftshift} +targetpractice
+normal-mode.target-benchmark=_{leftalt leftshift} +targetpractice
+```
+
+`target-practice.benchmark-trials` sets the number of timed targets in each round.
+It defaults to `40` and accepts values from `1` through `10000`.
+
 ## Recorded macros
 
 Mousemaster can record the commands you perform and replay them later, similarly to Vim

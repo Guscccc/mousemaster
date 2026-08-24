@@ -96,6 +96,20 @@ class TargetPracticeStatsTest {
     }
 
     @Test
+    void benchmarkCsv_labelsBothMethodsInOneSession() {
+        TargetPracticeStats mouse = new TargetPracticeStats();
+        TargetPracticeStats mousemaster = new TargetPracticeStats();
+        mouse.recordHit(trial(1, 400, 2, 100));
+        mousemaster.recordHit(trial(1, 250, 1, 100));
+
+        String csv = TargetPracticeStats.benchmarkCsv(mouse, mousemaster);
+
+        assertTrue(csv.startsWith("method,trial,elapsedMillis"));
+        assertTrue(csv.contains("mouse,1,400,"));
+        assertTrue(csv.contains("mousemaster,1,250,"));
+    }
+
+    @Test
     void configurationParser_parsesTargetPracticeCommand() {
         KeyboardLayout keyboardLayout =
                 new KeyboardLayout("test", "test", "test", "test", null,
@@ -113,6 +127,72 @@ class TargetPracticeStatsTest {
                                 .stream()
                                 .flatMap(List::stream)
                                 .anyMatch(Command.LaunchTargetPractice.class::isInstance));
+    }
+
+    @Test
+    void configurationParser_parsesTargetBenchmarkCommand() {
+        KeyboardLayout keyboardLayout =
+                new KeyboardLayout("test", "test", "test", "test", null,
+                        List.of());
+
+        Configuration configuration = ConfigurationParser.parse(
+                List.of("idle-mode.target-benchmark=_{leftalt leftshift} +capslock"),
+                keyboardLayout);
+
+        assertTrue(configuration.modeMap()
+                                .get(Mode.IDLE_MODE_NAME)
+                                .comboMap()
+                                .commandsByCombo()
+                                .values()
+                                .stream()
+                                .flatMap(List::stream)
+                                .filter(Command.LaunchTargetPractice.class::isInstance)
+                                .map(Command.LaunchTargetPractice.class::cast)
+                                .anyMatch(Command.LaunchTargetPractice::benchmark));
+    }
+
+    @Test
+    void configurationParser_parsesBenchmarkTrialCount() {
+        KeyboardLayout keyboardLayout =
+                new KeyboardLayout("test", "test", "test", "test", null,
+                        List.of());
+
+        Configuration configured = ConfigurationParser.parse(
+                List.of("target-practice.benchmark-trials=73",
+                        "idle-mode.target-practice=+capslock"),
+                keyboardLayout);
+        Configuration defaults = ConfigurationParser.parse(
+                List.of("idle-mode.target-practice=+capslock"), keyboardLayout);
+
+        assertEquals(73, configured.targetPractice().benchmarkTrials());
+        assertEquals(40, defaults.targetPractice().benchmarkTrials());
+    }
+
+    @Test
+    void targetPlacementRange_staysInsideUsableScreenArea() {
+        Rectangle usableArea = new Rectangle(0, 25, 2048, 1087);
+
+        TargetPracticeApplication.PlacementRange range =
+                TargetPracticeApplication.targetPlacementRange(
+                        usableArea, 36, 16);
+
+        assertEquals(16, range.minimumX());
+        assertEquals(1996, range.maximumX());
+        assertEquals(41, range.minimumY());
+        assertEquals(1060, range.maximumY());
+    }
+
+    @Test
+    void mirroredBenchmarkTargetRemainsInsideItsUsableScreenArea() {
+        Rectangle usableArea = new Rectangle(100, 25, 1000, 700);
+        TargetBox original = new TargetBox(132, 57, 36, 36);
+
+        TargetBox mirrored = TargetPracticeApplication.mirrorTargetWithinArea(
+                original, usableArea);
+
+        assertEquals(new TargetBox(1032, 57, 36, 36), mirrored);
+        assertTrue(usableArea.contains(new Rectangle(mirrored.x(), mirrored.y(),
+                mirrored.width(), mirrored.height())));
     }
 
     @Test

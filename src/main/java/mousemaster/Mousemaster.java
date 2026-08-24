@@ -266,9 +266,12 @@ public class Mousemaster {
                 new HintManager(configuration.positionHistoryConfigurationByName(),
                         screenManager, mouseManager, platform.overlay(),
                         platform.uiAutomation(), platform.activeAppFinder());
-        hintManager.setHintSelectionListener(runtimeMacroManager::hintSelected);
+        hintManager.setHintSelectionListener((x, y) -> {
+            runtimeMacroManager.hintSelected(x, y);
+            TargetPracticeApplication.hintSelectedFromMousemaster(x, y);
+        });
         commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
-                runtimeMacroManager);
+                runtimeMacroManager, configuration.targetPractice());
         commandRunner.setInputStateUpdater(platform::runInputStateUpdate);
         Set<Key> unpressedComboPreconditionKeys = new HashSet<>();
         Set<Key> pressedComboPreconditionKeys = new HashSet<>();

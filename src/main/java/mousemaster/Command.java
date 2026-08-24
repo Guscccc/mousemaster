@@ -61,7 +61,11 @@ public sealed interface Command {
     record CycleNextPosition(String positionHistoryName) implements Command {}
     record CyclePreviousPosition(String positionHistoryName) implements Command {}
 
-    record LaunchTargetPractice() implements Command {}
+    record LaunchTargetPractice(boolean benchmark) implements Command {
+        public LaunchTargetPractice() {
+            this(false);
+        }
+    }
 
     record MacroCommand(Macro macro, AliasResolution aliasResolution) implements Command {
         @Override

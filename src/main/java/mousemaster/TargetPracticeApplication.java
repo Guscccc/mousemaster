@@ -2,10 +2,11 @@ package mousemaster;
 
 import com.sun.jna.platform.win32.WinDef;
 import com.sun.jna.platform.win32.User32;
-import io.qt.core.QRect;
+import io.qt.core.QPoint;
 import io.qt.core.Qt;
 import io.qt.gui.QBrush;
 import io.qt.gui.QColor;
+import io.qt.gui.QCursor;
 import io.qt.gui.QFont;
 import io.qt.gui.QFontMetrics;
 import io.qt.gui.QPaintEvent;
@@ -23,12 +24,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Random;
 
+import mousemaster.platform.macos.MacosScreens;
 import mousemaster.platform.windows.WindowsScreen;
 
 public final class TargetPracticeApplication {
@@ -37,12 +40,23 @@ public final class TargetPracticeApplication {
             LoggerFactory.getLogger(TargetPracticeApplication.class);
     private static final int POLL_INTERVAL_MS = 16;
     private static final int TARGET_MARGIN = 16;
-    private static TargetPracticeApplication embeddedApplication;
+    /*
+     * The 2048x1152 macOS hint layout ends in 16x16-point cells. Targets are
+     * randomized from 75% through 100% of this maximum, so 36 gives them an
+     * average area of about four final hint cells.
+     */
+    private static final int MACOS_EMBEDDED_TARGET_SIZE = 36;
+    private static final int DEFAULT_TARGET_SIZE = 96;
+    private static final int BENCHMARK_ROUND_START_DELAY_MS = 700;
+    private static volatile TargetPracticeApplication embeddedApplication;
 
     private final Options options;
     private final boolean exitProcessOnClose;
     private final Random random;
     private final TargetPracticeStats stats = new TargetPracticeStats();
+    private final TargetPracticeStats mouseBenchmarkStats = new TargetPracticeStats();
+    private final TargetPracticeStats mousemasterBenchmarkStats =
+            new TargetPracticeStats();
     private final QColor clickCaptureBackground = new QColor(0, 0, 0, 1);
     private final QColor infoBackground = new QColor(0, 0, 0, 165);
     private final QColor infoForeground = new QColor(245, 248, 252);
@@ -50,12 +64,21 @@ public final class TargetPracticeApplication {
     private final QColor targetBorder = new QColor(255, 221, 87);
     private final QColor targetCenter = new QColor(255, 255, 255);
     private final QColor success = new QColor(76, 217, 100);
+    private final QColor transitionVeil = new QColor(0, 0, 0, 190);
+    private final QColor transitionPanel = new QColor(12, 17, 27, 245);
     private Rectangle practiceBounds;
+    private List<Rectangle> targetAreas = List.of();
     private PracticeWindow window;
     private TargetBox currentTarget;
     private TrialTracker currentTrial;
     private TrialResult lastResult;
     private long nextTargetNanos;
+    private BenchmarkStage benchmarkStage;
+    private TargetBox benchmarkStartTarget;
+    private List<TargetBox> benchmarkTargets = List.of();
+    private int benchmarkTargetIndex;
+    private long benchmarkStartTargetEnteredNanos = -1;
+    private boolean benchmarkStartTargetArmed;
     private boolean sessionComplete;
     private boolean closed;
     private final int maxTargetSize;
@@ -98,19 +121,34 @@ public final class TargetPracticeApplication {
     }
 
     public static boolean openFromMousemaster() {
+        return openFromMousemaster(false);
+    }
+
+    public static boolean openFromMousemaster(boolean benchmark) {
+        return openFromMousemaster(benchmark,
+                TargetPracticeConfiguration.DEFAULT_BENCHMARK_TRIALS);
+    }
+
+    public static boolean openFromMousemaster(boolean benchmark,
+                                              int benchmarkTrials) {
         try {
             DiagnosticLogger.log("TargetPractice.openFromMousemaster begin existing=" +
                                  (embeddedApplication != null) +
                                  " existingOpen=" +
                                  (embeddedApplication != null &&
-                                  embeddedApplication.isOpen()));
+                                  embeddedApplication.isOpen()) +
+                                 " benchmark=" + benchmark);
             if (embeddedApplication != null && embeddedApplication.isOpen()) {
+                boolean sameActivity =
+                        embeddedApplication.options.benchmark() == benchmark;
                 embeddedApplication.exit();
                 DiagnosticLogger.log("TargetPractice existing window closed");
-                return false;
+                if (sameActivity)
+                    return false;
             }
             TargetPracticeApplication application =
-                    new TargetPracticeApplication(Options.embedded(), false);
+                    new TargetPracticeApplication(
+                            Options.embedded(benchmark, benchmarkTrials), false);
             application.start();
             embeddedApplication = application;
             DiagnosticLogger.log("TargetPractice.openFromMousemaster success");
@@ -127,6 +165,16 @@ public final class TargetPracticeApplication {
         TargetPracticeApplication application = embeddedApplication;
         if (application != null && application.isOpen())
             application.updateFromOwner();
+    }
+
+    public static void hintSelectedFromMousemaster(int x, int y) {
+        if (embeddedApplication == null)
+            return;
+        QtManager.runLater(() -> {
+            TargetPracticeApplication application = embeddedApplication;
+            if (application != null)
+                application.hintSelected(x, y);
+        });
     }
 
     private static void ensureTempDirectory() {
@@ -152,6 +200,7 @@ public final class TargetPracticeApplication {
                   --dwell-ms=N          Time cursor must stay inside target. Default: 120
                   --next-delay-ms=N     Delay before the next target. Default: 300
                   --trials=N            Stop after N completed targets. Default: unlimited
+                  --benchmark           Run matched mouse and Mousemaster rounds
                   --screen=N            Practice on monitor index N. Default: all monitors
                   --screen=all          Practice over the full virtual desktop
                   --always-on-top       Keep the practice overlay topmost
@@ -163,6 +212,8 @@ public final class TargetPracticeApplication {
                   No practice-specific keyboard shortcuts are captured.
                   The transparent overlay captures mouse clicks while it is in front.
                   Use Mousemaster's configured shortcuts as usual.
+                  Benchmark mode defaults to 40 matched targets per method. --trials
+                  sets the number per method. Reach the S target to start each round.
                 """);
     }
 
@@ -173,8 +224,11 @@ public final class TargetPracticeApplication {
     private void start() {
         DiagnosticLogger.log("TargetPractice.start begin options=" + options);
         closed = false;
-        practiceBounds = choosePracticeBounds(options);
-        DiagnosticLogger.log("TargetPractice bounds=" + practiceBounds);
+        PracticeGeometry practiceGeometry = choosePracticeGeometry(options);
+        practiceBounds = practiceGeometry.overlayBounds();
+        targetAreas = practiceGeometry.targetAreas();
+        DiagnosticLogger.log("TargetPractice bounds=" + practiceBounds +
+                             " targetAreas=" + targetAreas);
         window = new PracticeWindow();
         DiagnosticLogger.log("TargetPractice PracticeWindow constructed");
         window.setWindowTitle("Mousemaster Target Practice");
@@ -192,7 +246,10 @@ public final class TargetPracticeApplication {
                              " geometry=" + practiceBounds);
         showAndFocus();
 
-        beginNextTrial(System.nanoTime());
+        if (options.benchmark())
+            prepareBenchmark();
+        else
+            beginNextTrial(System.nanoTime());
         DiagnosticLogger.log("TargetPractice owner-driven polling ready interval=" +
                              POLL_INTERVAL_MS);
     }
@@ -210,35 +267,49 @@ public final class TargetPracticeApplication {
                              window.isActiveWindow() + " visible=" + window.isVisible());
     }
 
-    private static Rectangle choosePracticeBounds(Options options) {
-        List<Screen> screens =
-                WindowsScreen.findScreens()
-                             .stream()
-                             .sorted(Comparator.comparingInt(
-                                             (Screen screen) -> screen.rectangle().x())
-                                     .thenComparingInt(screen -> screen.rectangle().y()))
-                             .toList();
-        DiagnosticLogger.log("TargetPractice screens=" + screens.size() +
-                             " " + screens);
-        if (screens.isEmpty())
+    private static PracticeGeometry choosePracticeGeometry(Options options) {
+        List<DisplayArea> displays;
+        if (Os.macos) {
+            displays = MacosScreens.screenAreas()
+                                   .stream()
+                                   .map(screenArea -> new DisplayArea(
+                                           screenArea.screen().rectangle(),
+                                           screenArea.availableRectangle()))
+                                   .toList();
+        }
+        else if (Os.windows) {
+            displays = WindowsScreen.findScreens()
+                                    .stream()
+                                    .map(screen -> new DisplayArea(screen.rectangle(),
+                                            screen.rectangle()))
+                                    .toList();
+        }
+        else
+            throw new IllegalStateException(
+                    "Target practice is supported only on macOS and Windows");
+        displays = displays.stream()
+                           .sorted(Comparator.comparingInt(
+                                           (DisplayArea display) ->
+                                                   display.screenBounds().x())
+                                   .thenComparingInt(display ->
+                                           display.screenBounds().y()))
+                           .toList();
+        DiagnosticLogger.log("TargetPractice displays=" + displays.size() +
+                             " " + displays);
+        if (displays.isEmpty())
             throw new IllegalStateException("No screens found");
         if (options.screenIndex() != null) {
             int screenIndex = options.screenIndex();
-            if (screenIndex < 0 || screenIndex >= screens.size())
+            if (screenIndex < 0 || screenIndex >= displays.size())
                 throw new IllegalArgumentException("No screen with index " + screenIndex);
-            return screens.get(screenIndex).rectangle();
+            DisplayArea display = displays.get(screenIndex);
+            return new PracticeGeometry(display.screenBounds(),
+                    List.of(display.targetBounds()));
         }
-        int left = screens.stream().mapToInt(screen -> screen.rectangle().x()).min().orElse(0);
-        int top = screens.stream().mapToInt(screen -> screen.rectangle().y()).min().orElse(0);
-        int right = screens.stream()
-                           .mapToInt(screen -> screen.rectangle().x() +
-                                               screen.rectangle().width())
-                           .max().orElse(0);
-        int bottom = screens.stream()
-                            .mapToInt(screen -> screen.rectangle().y() +
-                                                screen.rectangle().height())
-                            .max().orElse(0);
-        return new Rectangle(left, top, right - left, bottom - top);
+        Rectangle overlayBounds = Rectangle.union(
+                displays.stream().map(DisplayArea::screenBounds).toList());
+        return new PracticeGeometry(overlayBounds,
+                displays.stream().map(DisplayArea::targetBounds).toList());
     }
 
     private void updateFromOwner() {
@@ -253,6 +324,11 @@ public final class TargetPracticeApplication {
     private void poll() {
         long now = System.nanoTime();
         if (sessionComplete) {
+            repaint();
+            return;
+        }
+        if (options.benchmark() && benchmarkStage.ready()) {
+            pollBenchmarkStart(currentPointer(), now);
             repaint();
             return;
         }
@@ -272,49 +348,199 @@ public final class TargetPracticeApplication {
         repaint();
     }
 
+    private void prepareBenchmark() {
+        CursorPoint pointer = currentPointer();
+        benchmarkStartTarget = randomTarget(pointer);
+        TargetBox mirroredStartTarget = mirroredTarget(benchmarkStartTarget);
+        CursorPoint previousTargetCenter = centerOf(benchmarkStartTarget);
+        List<TargetBox> targets = new ArrayList<>(options.maxTrials());
+        for (int index = 0; index < options.maxTrials(); index++) {
+            TargetBox target = randomTarget(previousTargetCenter,
+                    benchmarkStartTarget, mirroredStartTarget);
+            targets.add(target);
+            previousTargetCenter = centerOf(target);
+        }
+        benchmarkTargets = List.copyOf(targets);
+        enterBenchmarkReadyStage(BenchmarkStage.MOUSE_READY, pointer);
+        DiagnosticLogger.log("TargetPractice benchmark prepared trialsPerMethod=" +
+                             benchmarkTargets.size() + " start=" +
+                             benchmarkStartTarget);
+    }
+
+    private void enterBenchmarkReadyStage(BenchmarkStage readyStage,
+                                          CursorPoint pointer) {
+        benchmarkStage = readyStage;
+        benchmarkTargetIndex = 0;
+        benchmarkStartTargetEnteredNanos = -1;
+        benchmarkStartTargetArmed =
+                pointer == null ||
+                !startTargetFor(readyStage).contains(pointer.x(), pointer.y());
+        currentTarget = startTargetFor(readyStage);
+        currentTrial = null;
+        nextTargetNanos = 0;
+        lastResult = null;
+        DiagnosticLogger.log("TargetPractice benchmark ready stage=" + readyStage);
+    }
+
+    private void pollBenchmarkStart(CursorPoint pointer, long now) {
+        if (pointer == null)
+            return;
+        // The Mousemaster round must be explicitly started by selecting S with a
+        // Mousemaster hint. Physical mouse movement cannot dismiss the transition.
+        if (benchmarkStage == BenchmarkStage.MOUSEMASTER_READY)
+            return;
+        boolean inside = currentTarget.contains(pointer.x(), pointer.y());
+        if (!benchmarkStartTargetArmed) {
+            if (!inside)
+                benchmarkStartTargetArmed = true;
+            return;
+        }
+        if (!inside) {
+            benchmarkStartTargetEnteredNanos = -1;
+            return;
+        }
+        if (benchmarkStartTargetEnteredNanos == -1) {
+            benchmarkStartTargetEnteredNanos = now;
+            return;
+        }
+        if (now - benchmarkStartTargetEnteredNanos <
+            options.dwellMillis() * 1_000_000L)
+            return;
+
+        beginBenchmarkRound(now);
+    }
+
+    private void hintSelected(int x, int y) {
+        if (!options.benchmark() || sessionComplete ||
+            benchmarkStage != BenchmarkStage.MOUSEMASTER_READY ||
+            currentTarget == null || !currentTarget.contains(x, y))
+            return;
+        DiagnosticLogger.log("TargetPractice Mousemaster start target selected by hint at (" +
+                             x + ", " + y + ")");
+        beginBenchmarkRound(System.nanoTime());
+    }
+
+    private void beginBenchmarkRound(long now) {
+        benchmarkStage = benchmarkStage == BenchmarkStage.MOUSE_READY ?
+                BenchmarkStage.MOUSE_RUNNING : BenchmarkStage.MOUSEMASTER_RUNNING;
+        benchmarkTargetIndex = 0;
+        benchmarkStartTargetEnteredNanos = -1;
+        currentTarget = null;
+        currentTrial = null;
+        nextTargetNanos =
+                now + BENCHMARK_ROUND_START_DELAY_MS * 1_000_000L;
+        DiagnosticLogger.log("TargetPractice benchmark round started stage=" +
+                             benchmarkStage);
+    }
+
     private void beginNextTrial(long now) {
         CursorPoint pointer = currentPointer();
-        currentTarget = randomTarget(pointer);
+        TargetPracticeStats activeStats = activeStats();
+        currentTarget = options.benchmark() ?
+                targetFor(benchmarkStage, benchmarkTargetIndex) : randomTarget(pointer);
+        int trialIndex = options.benchmark() ? benchmarkTargetIndex + 1 :
+                activeStats.completedTrials().size() + activeStats.skippedTrials() + 1;
         DiagnosticLogger.log("TargetPractice beginTrial index=" +
-                             (stats.completedTrials().size() +
-                              stats.skippedTrials() + 1) +
+                             trialIndex +
+                             (options.benchmark() ? " stage=" + benchmarkStage : "") +
                              " pointer=" + pointer +
                              " target=" + currentTarget);
         currentTrial =
-                new TrialTracker(stats.completedTrials().size() + stats.skippedTrials() + 1,
-                        currentTarget, pointer, now);
+                new TrialTracker(trialIndex, currentTarget, pointer, now);
         nextTargetNanos = 0;
     }
 
-    private TargetBox randomTarget(CursorPoint pointer) {
+    private TargetBox randomTarget(CursorPoint pointer,
+                                   TargetBox... excludedTargets) {
         int targetSize = randomTargetSize();
-        int minimumX = practiceBounds.x() + TARGET_MARGIN;
-        int maximumX =
-                practiceBounds.x() + practiceBounds.width() - targetSize - TARGET_MARGIN;
-        int minimumY = practiceBounds.y() + TARGET_MARGIN;
-        int maximumY =
-                practiceBounds.y() + practiceBounds.height() - targetSize - TARGET_MARGIN;
-        if (maximumX < minimumX) {
-            minimumX = practiceBounds.x();
-            maximumX = Math.max(practiceBounds.x(),
-                    practiceBounds.x() + practiceBounds.width() - targetSize);
-        }
-        if (maximumY < minimumY) {
-            minimumY = practiceBounds.y();
-            maximumY = Math.max(practiceBounds.y(),
-                    practiceBounds.y() + practiceBounds.height() - targetSize);
-        }
+        List<PlacementRange> placementRanges =
+                targetAreas.stream()
+                           .map(targetArea -> targetPlacementRange(targetArea,
+                                   targetSize, TARGET_MARGIN))
+                           .toList();
 
         TargetBox fallback = null;
         for (int attempt = 0; attempt < 100; attempt++) {
-            TargetBox target = new TargetBox(randomInt(minimumX, maximumX),
-                    randomInt(minimumY, maximumY), targetSize, targetSize);
+            PlacementRange range =
+                    placementRanges.get(random.nextInt(placementRanges.size()));
+            TargetBox target = new TargetBox(
+                    randomInt(range.minimumX(), range.maximumX()),
+                    randomInt(range.minimumY(), range.maximumY()),
+                    targetSize, targetSize);
             if (fallback == null)
                 fallback = target;
-            if (pointer == null || !target.contains(pointer.x(), pointer.y()))
+            boolean containsPointer =
+                    pointer != null && target.contains(pointer.x(), pointer.y());
+            boolean overlapsExcludedTarget = false;
+            for (TargetBox excludedTarget : excludedTargets) {
+                if (overlaps(target, excludedTarget)) {
+                    overlapsExcludedTarget = true;
+                    break;
+                }
+            }
+            if (!containsPointer && !overlapsExcludedTarget)
                 return target;
         }
         return Objects.requireNonNull(fallback);
+    }
+
+    private static boolean overlaps(TargetBox first, TargetBox second) {
+        return first.x() < second.x() + second.width() &&
+               first.x() + first.width() > second.x() &&
+               first.y() < second.y() + second.height() &&
+               first.y() + first.height() > second.y();
+    }
+
+    private static CursorPoint centerOf(TargetBox target) {
+        return new CursorPoint((int) Math.round(target.centerX()),
+                (int) Math.round(target.centerY()));
+    }
+
+    private TargetBox startTargetFor(BenchmarkStage stage) {
+        return stage == BenchmarkStage.MOUSEMASTER_READY ?
+                mirroredTarget(benchmarkStartTarget) : benchmarkStartTarget;
+    }
+
+    private TargetBox targetFor(BenchmarkStage stage, int index) {
+        TargetBox target = benchmarkTargets.get(index);
+        return stage == BenchmarkStage.MOUSEMASTER_RUNNING ?
+                mirroredTarget(target) : target;
+    }
+
+    private TargetBox mirroredTarget(TargetBox target) {
+        Rectangle targetArea = targetAreas.stream()
+                                          .filter(area -> area.contains(
+                                                  target.centerX(), target.centerY()))
+                                          .findFirst()
+                                          .orElse(practiceBounds);
+        return mirrorTargetWithinArea(target, targetArea);
+    }
+
+    static PlacementRange targetPlacementRange(Rectangle targetArea,
+                                                int targetSize, int margin) {
+        int minimumX = targetArea.x() + margin;
+        int maximumX = targetArea.x() + targetArea.width() - targetSize - margin;
+        int minimumY = targetArea.y() + margin;
+        int maximumY = targetArea.y() + targetArea.height() - targetSize - margin;
+        if (maximumX < minimumX) {
+            minimumX = targetArea.x();
+            maximumX = Math.max(targetArea.x(),
+                    targetArea.x() + targetArea.width() - targetSize);
+        }
+        if (maximumY < minimumY) {
+            minimumY = targetArea.y();
+            maximumY = Math.max(targetArea.y(),
+                    targetArea.y() + targetArea.height() - targetSize);
+        }
+        return new PlacementRange(minimumX, maximumX, minimumY, maximumY);
+    }
+
+    static TargetBox mirrorTargetWithinArea(TargetBox target,
+                                            Rectangle targetArea) {
+        int relativeX = target.x() - targetArea.x();
+        int mirroredX = targetArea.x() + targetArea.width() -
+                        relativeX - target.width();
+        return new TargetBox(mirroredX, target.y(), target.width(), target.height());
     }
 
     private int randomTargetSize() {
@@ -329,6 +555,17 @@ public final class TargetPracticeApplication {
     }
 
     private CursorPoint currentPointer() {
+        if (Os.macos) {
+            QPoint mousePosition = QCursor.pos();
+            try {
+                return new CursorPoint(mousePosition.x(), mousePosition.y());
+            }
+            finally {
+                mousePosition.dispose();
+            }
+        }
+        if (!Os.windows)
+            return null;
         WinDef.POINT mousePosition = new WinDef.POINT();
         return User32.INSTANCE.GetCursorPos(mousePosition) ?
                 new CursorPoint(mousePosition.x, mousePosition.y) :
@@ -339,14 +576,45 @@ public final class TargetPracticeApplication {
         if (currentTrial == null)
             return;
         TrialResult result = currentTrial.finish(pointer, now);
-        stats.recordHit(result);
+        TargetPracticeStats activeStats = activeStats();
+        activeStats.recordHit(result);
         lastResult = result;
         currentTrial = null;
         currentTarget = null;
+        if (options.benchmark()) {
+            benchmarkTargetIndex++;
+            if (benchmarkTargetIndex >= benchmarkTargets.size())
+                completeBenchmarkRound(pointer);
+            else
+                nextTargetNanos = now + options.nextDelayMillis() * 1_000_000L;
+            return;
+        }
         if (options.maxTrials() > 0 && stats.completedTrials().size() >= options.maxTrials())
             finishSession();
         else
             nextTargetNanos = now + options.nextDelayMillis() * 1_000_000L;
+    }
+
+    private TargetPracticeStats activeStats() {
+        if (!options.benchmark())
+            return stats;
+        return switch (benchmarkStage) {
+            case MOUSE_READY, MOUSE_RUNNING -> mouseBenchmarkStats;
+            case MOUSEMASTER_READY, MOUSEMASTER_RUNNING, COMPLETE ->
+                    mousemasterBenchmarkStats;
+        };
+    }
+
+    private void completeBenchmarkRound(CursorPoint pointer) {
+        DiagnosticLogger.log("TargetPractice benchmark round completed stage=" +
+                             benchmarkStage + " trials=" +
+                             activeStats().completedTrials().size());
+        if (benchmarkStage == BenchmarkStage.MOUSE_RUNNING) {
+            enterBenchmarkReadyStage(BenchmarkStage.MOUSEMASTER_READY, pointer);
+            return;
+        }
+        benchmarkStage = BenchmarkStage.COMPLETE;
+        finishSession();
     }
 
     private void finishSession() {
@@ -365,18 +633,33 @@ public final class TargetPracticeApplication {
             Path parent = absolutePath.getParent();
             if (parent != null)
                 Files.createDirectories(parent);
-            Files.writeString(absolutePath, stats.toCsv(), StandardCharsets.UTF_8);
+            Files.writeString(absolutePath,
+                    options.benchmark() ? benchmarkCsv() : stats.toCsv(),
+                    StandardCharsets.UTF_8);
         } catch (IOException e) {
             logger.warn("Could not save target practice CSV", e);
         }
+    }
+
+    private String benchmarkCsv() {
+        return TargetPracticeStats.benchmarkCsv(mouseBenchmarkStats,
+                mousemasterBenchmarkStats);
     }
 
     private void exit() {
         if (closed)
             return;
         DiagnosticLogger.log("TargetPractice exit begin completed=" +
-                             stats.completedTrials().size() +
-                             " skipped=" + stats.skippedTrials());
+                             (options.benchmark() ?
+                                     "mouse:" + mouseBenchmarkStats.completedTrials().size() +
+                                     ",mousemaster:" +
+                                     mousemasterBenchmarkStats.completedTrials().size() :
+                                     stats.completedTrials().size()) +
+                             " skipped=" +
+                             (options.benchmark() ?
+                                     mouseBenchmarkStats.skippedTrials() +
+                                     mousemasterBenchmarkStats.skippedTrials() :
+                                     stats.skippedTrials()));
         closed = true;
         if (options.csvPath() != null)
             writeCsv(options.csvPath());
@@ -402,6 +685,10 @@ public final class TargetPracticeApplication {
     }
 
     private void printConsoleSummary() {
+        if (options.benchmark()) {
+            printBenchmarkConsoleSummary();
+            return;
+        }
         SessionSummary summary = stats.summary();
         System.out.println("Mousemaster target practice");
         System.out.println("Completed: " + summary.completedTrials() +
@@ -422,6 +709,41 @@ public final class TargetPracticeApplication {
         }
     }
 
+    private void printBenchmarkConsoleSummary() {
+        SessionSummary mouse = mouseBenchmarkStats.summary();
+        SessionSummary mousemaster = mousemasterBenchmarkStats.summary();
+        System.out.println("Mousemaster target benchmark");
+        System.out.println(summaryLine("Mouse", mouse));
+        System.out.println(summaryLine("Mousemaster", mousemaster));
+        if (!mouse.empty() && !mousemaster.empty())
+            System.out.println(benchmarkComparisonLine(mouse, mousemaster));
+    }
+
+    private static String summaryLine(String method, SessionSummary summary) {
+        if (summary.empty())
+            return method + ": no completed targets";
+        return method + ": average " + formatMillis(summary.averageMillis()) +
+               ", median " + formatMillis(summary.medianMillis()) +
+               ", center error " +
+               String.format(Locale.ROOT, "%.1f px",
+                       summary.averageCenterErrorPixels());
+    }
+
+    private static String benchmarkComparisonLine(SessionSummary mouse,
+                                                  SessionSummary mousemaster) {
+        double mouseAverage = mouse.averageMillis();
+        double mousemasterAverage = mousemaster.averageMillis();
+        if (mouseAverage == 0 || mousemasterAverage == 0)
+            return "Timing comparison unavailable";
+        double changePercent =
+                (mouseAverage - mousemasterAverage) / mouseAverage * 100.0;
+        if (Math.abs(changePercent) < 0.5)
+            return "Average acquisition time is effectively tied";
+        return "Mousemaster is " +
+               String.format(Locale.ROOT, "%.1f%% ", Math.abs(changePercent)) +
+               (changePercent > 0 ? "faster" : "slower") + " than the mouse";
+    }
+
     private static String formatMillis(double millis) {
         if (millis <= 0)
             return "—";
@@ -438,7 +760,9 @@ public final class TargetPracticeApplication {
             try {
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, true);
                 drawClickCaptureBackground(painter);
+                drawBenchmarkTransition(painter);
                 drawTarget(painter);
+                drawBenchmarkStatus(painter);
                 drawCompletion(painter);
             } finally {
                 painter.end();
@@ -450,6 +774,54 @@ public final class TargetPracticeApplication {
             painter.fillRect(0, 0, width(), height(), clickCaptureBackground);
         }
 
+        private void drawBenchmarkTransition(QPainter painter) {
+            if (!options.benchmark() || sessionComplete ||
+                benchmarkStage != BenchmarkStage.MOUSEMASTER_READY)
+                return;
+
+            painter.fillRect(0, 0, width(), height(), transitionVeil);
+            int panelWidth = Math.min(760, Math.max(320, width() - 80));
+            int panelHeight = 270;
+            int panelX = (width() - panelWidth) / 2;
+            int panelY = (height() - panelHeight) / 2;
+
+            QBrush panelBrush = new QBrush(transitionPanel);
+            painter.setBrush(panelBrush);
+            QPen panelPen = new QPen(success);
+            panelPen.setWidth(3);
+            painter.setPen(panelPen);
+            painter.drawRoundedRect(panelX, panelY, panelWidth, panelHeight, 18, 18);
+            panelBrush.dispose();
+            panelPen.dispose();
+
+            drawCenteredPanelLine(painter, "MOUSE ROUND COMPLETE",
+                    panelY + 28, 28, true, success);
+            drawCenteredPanelLine(painter,
+                    benchmarkUiSummary("Mouse", mouseBenchmarkStats.summary()),
+                    panelY + 76, 14, false, infoForeground);
+            drawCenteredPanelLine(painter, "NEXT: MOUSEMASTER",
+                    panelY + 125, 21, true, targetBorder);
+            drawCenteredPanelLine(painter, "Take your hand off the physical mouse.",
+                    panelY + 172, 15, false, infoForeground);
+            drawCenteredPanelLine(painter,
+                    "Press F and select the S target to begin. This move is not timed.",
+                    panelY + 205, 15, true, infoForeground);
+        }
+
+        private void drawCenteredPanelLine(QPainter painter, String text, int top,
+                                           int fontSize, boolean bold,
+                                           QColor color) {
+            QFont font = new QFont("Arial", fontSize);
+            font.setBold(bold);
+            painter.setFont(font);
+            painter.setPen(color);
+            QFontMetrics metrics = new QFontMetrics(font);
+            painter.drawText((width() - metrics.horizontalAdvance(text)) / 2,
+                    top + metrics.ascent(), text);
+            metrics.dispose();
+            font.dispose();
+        }
+
         private void drawTarget(QPainter painter) {
             if (currentTarget == null)
                 return;
@@ -457,22 +829,24 @@ public final class TargetPracticeApplication {
             int y = currentTarget.y() - practiceBounds.y();
             int w = currentTarget.width();
             int h = currentTarget.height();
+            boolean compactTarget = maxTargetSize < DEFAULT_TARGET_SIZE;
+            int cornerRadius = compactTarget ? Math.max(6, Math.min(w, h) / 5) : 18;
 
             painter.setPen(Qt.PenStyle.NoPen);
             QBrush targetBrush = new QBrush(targetFill);
             painter.setBrush(targetBrush);
-            painter.drawRoundedRect(x, y, w, h, 18, 18);
+            painter.drawRoundedRect(x, y, w, h, cornerRadius, cornerRadius);
             targetBrush.dispose();
 
             QPen borderPen = new QPen(targetBorder);
-            borderPen.setWidth(4);
+            borderPen.setWidth(compactTarget ? 2 : 4);
             painter.setPen(borderPen);
             painter.setBrush(Qt.BrushStyle.NoBrush);
-            painter.drawRoundedRect(x, y, w, h, 18, 18);
+            painter.drawRoundedRect(x, y, w, h, cornerRadius, cornerRadius);
             borderPen.dispose();
 
             QPen centerPen = new QPen(targetCenter);
-            centerPen.setWidth(2);
+            centerPen.setWidth(compactTarget ? 1 : 2);
             painter.setPen(centerPen);
             int centerX = (int) Math.round(currentTarget.centerX()) - practiceBounds.x();
             int centerY = (int) Math.round(currentTarget.centerY()) - practiceBounds.y();
@@ -483,13 +857,18 @@ public final class TargetPracticeApplication {
             painter.setPen(Qt.PenStyle.NoPen);
             QBrush centerBrush = new QBrush(targetCenter);
             painter.setBrush(centerBrush);
-            painter.drawEllipse(centerX - 4, centerY - 4, 8, 8);
+            int centerDotSize = compactTarget ? 4 : 8;
+            painter.drawEllipse(centerX - centerDotSize / 2,
+                    centerY - centerDotSize / 2, centerDotSize, centerDotSize);
             centerBrush.dispose();
 
-            QFont labelFont = new QFont("Arial", Math.max(18, w / 4));
+            int labelFontSize = compactTarget ? Math.max(10, w / 3) :
+                    Math.max(18, w / 4);
+            QFont labelFont = new QFont("Arial", labelFontSize);
             painter.setFont(labelFont);
             painter.setPen(targetCenter);
-            String label = String.valueOf(stats.completedTrials().size() + 1);
+            String label = options.benchmark() && benchmarkStage.ready() ? "S" :
+                    String.valueOf(activeStats().completedTrials().size() + 1);
             QFontMetrics metrics = new QFontMetrics(labelFont);
             painter.drawText(centerX - metrics.horizontalAdvance(label) / 2,
                     centerY + metrics.ascent() / 2 - 5, label);
@@ -500,10 +879,13 @@ public final class TargetPracticeApplication {
         }
 
         private String statsLine(SessionSummary summary) {
+            String prefix = options.benchmark() ? benchmarkStage.methodLabel() + "  " : "";
             if (summary.empty())
-                return "hits 0";
-            return "hits " + summary.completedTrials() +
-                   (options.maxTrials() > 0 ? "/" + options.maxTrials() : "") +
+                return prefix + "hits 0" +
+                       (options.benchmark() ? "/" + benchmarkTargets.size() : "");
+            return prefix + "hits " + summary.completedTrials() +
+                   (options.benchmark() ? "/" + benchmarkTargets.size() :
+                           (options.maxTrials() > 0 ? "/" + options.maxTrials() : "")) +
                    "  last " +
                    (lastResult == null ? "—" : formatMillis(lastResult.elapsedMillis())) +
                    "  avg " + formatMillis(summary.averageMillis()) +
@@ -514,18 +896,67 @@ public final class TargetPracticeApplication {
 
         private void drawStatsPill(QPainter painter, int targetX, int targetY,
                                    int targetWidth, int targetHeight) {
-            drawPill(painter, statsLine(stats.summary()), targetX,
+            drawPill(painter, statsLine(activeStats().summary()), targetX,
                     targetY + targetHeight + 8, targetWidth);
+        }
+
+        private void drawBenchmarkStatus(QPainter painter) {
+            if (!options.benchmark() || sessionComplete)
+                return;
+            String text = switch (benchmarkStage) {
+                case MOUSE_READY ->
+                        "MOUSE ROUND — move the physical mouse into S to begin";
+                case MOUSE_RUNNING ->
+                        "MOUSE ROUND — physical mouse only  " +
+                        (mouseBenchmarkStats.completedTrials().size() + 1) + "/" +
+                        benchmarkTargets.size();
+                case MOUSEMASTER_READY ->
+                        "MOUSE ROUND COMPLETE — F-select S to begin Mousemaster";
+                case MOUSEMASTER_RUNNING ->
+                        "MOUSEMASTER ROUND — F hints only  " +
+                        (mousemasterBenchmarkStats.completedTrials().size() + 1) + "/" +
+                        benchmarkTargets.size();
+                case COMPLETE -> "";
+            };
+            drawPill(painter, text, width() / 2, 20, 0);
         }
 
         private void drawCompletion(QPainter painter) {
             if (!sessionComplete)
                 return;
+            if (options.benchmark()) {
+                drawBenchmarkCompletion(painter);
+                return;
+            }
             SessionSummary summary = stats.summary();
             String text = "complete  hits " + summary.completedTrials() +
                           "  avg " + formatMillis(summary.averageMillis()) +
                           "  median " + formatMillis(summary.medianMillis());
             drawPill(painter, text, width() / 2, height() / 2, 0);
+        }
+
+        private void drawBenchmarkCompletion(QPainter painter) {
+            SessionSummary mouse = mouseBenchmarkStats.summary();
+            SessionSummary mousemaster = mousemasterBenchmarkStats.summary();
+            int centerY = height() / 2;
+            drawPill(painter,
+                    "BENCHMARK COMPLETE — " + benchmarkTargets.size() +
+                    " matched targets per method",
+                    width() / 2, centerY - 70, 0);
+            drawPill(painter, benchmarkUiSummary("Mouse", mouse),
+                    width() / 2, centerY - 25, 0);
+            drawPill(painter, benchmarkUiSummary("Mousemaster", mousemaster),
+                    width() / 2, centerY + 20, 0);
+            drawPill(painter, benchmarkComparisonLine(mouse, mousemaster),
+                    width() / 2, centerY + 65, 0);
+        }
+
+        private String benchmarkUiSummary(String method, SessionSummary summary) {
+            return method + "  avg " + formatMillis(summary.averageMillis()) +
+                   "  median " + formatMillis(summary.medianMillis()) +
+                   "  p90 " + formatMillis(summary.p90Millis()) +
+                   "  error " + String.format(Locale.ROOT, "%.1fpx",
+                           summary.averageCenterErrorPixels());
         }
 
         private void drawPill(QPainter painter, String text, int preferredX,
@@ -559,10 +990,50 @@ public final class TargetPracticeApplication {
         }
     }
 
+    record PlacementRange(int minimumX, int maximumX,
+                          int minimumY, int maximumY) {
+    }
+
+    private record DisplayArea(Rectangle screenBounds, Rectangle targetBounds) {
+    }
+
+    private record PracticeGeometry(Rectangle overlayBounds,
+                                    List<Rectangle> targetAreas) {
+
+        private PracticeGeometry {
+            targetAreas = List.copyOf(targetAreas);
+            if (targetAreas.isEmpty())
+                throw new IllegalArgumentException(
+                        "Target practice requires at least one target area");
+        }
+    }
+
     private record CursorPoint(int x, int y) {
 
         private double distance(CursorPoint other) {
             return Math.hypot(x - other.x, y - other.y);
+        }
+    }
+
+    private enum BenchmarkStage {
+        MOUSE_READY("Mouse"),
+        MOUSE_RUNNING("Mouse"),
+        MOUSEMASTER_READY("Mousemaster"),
+        MOUSEMASTER_RUNNING("Mousemaster"),
+        COMPLETE("Mousemaster");
+
+        private final String methodLabel;
+
+        BenchmarkStage(String methodLabel) {
+            this.methodLabel = methodLabel;
+        }
+
+        private boolean ready() {
+            return this == MOUSE_READY || this == MOUSEMASTER_READY;
+        }
+
+        private String methodLabel() {
+            return methodLabel;
         }
     }
 
@@ -628,10 +1099,11 @@ public final class TargetPracticeApplication {
                            boolean alwaysOnTop,
                            Path csvPath,
                            Long seed,
+                           boolean benchmark,
                            boolean help) {
 
         private static Options parse(String[] args) {
-            int targetSize = 96;
+            int targetSize = DEFAULT_TARGET_SIZE;
             int dwellMillis = 120;
             int nextDelayMillis = 300;
             int maxTrials = 0;
@@ -639,6 +1111,7 @@ public final class TargetPracticeApplication {
             boolean alwaysOnTop = false;
             Path csvPath = null;
             Long seed = null;
+            boolean benchmark = false;
             boolean help = false;
 
             for (String arg : args) {
@@ -672,17 +1145,24 @@ public final class TargetPracticeApplication {
                 else if (arg.startsWith("--seed=")) {
                     seed = Long.parseLong(value(arg, "--seed"));
                 }
+                else if (arg.equals("--benchmark")) {
+                    benchmark = true;
+                }
                 else {
                     throw new IllegalArgumentException("Unknown option: " + arg);
                 }
             }
+            if (benchmark && maxTrials == 0)
+                maxTrials = TargetPracticeConfiguration.DEFAULT_BENCHMARK_TRIALS;
             return new Options(targetSize, dwellMillis, nextDelayMillis, maxTrials,
-                    screenIndex, alwaysOnTop, csvPath, seed, help);
+                    screenIndex, alwaysOnTop, csvPath, seed, benchmark, help);
         }
 
-        private static Options embedded() {
-            return new Options(96, 120, 300, 0, null,
-                    false, null, null, false);
+        private static Options embedded(boolean benchmark, int benchmarkTrials) {
+            return new Options(Os.macos ? MACOS_EMBEDDED_TARGET_SIZE :
+                            DEFAULT_TARGET_SIZE,
+                    120, 300, benchmark ? benchmarkTrials : 0, null,
+                    false, null, null, benchmark, false);
         }
 
         private static int positiveInt(String arg, String option) {

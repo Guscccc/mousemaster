@@ -8,6 +8,12 @@ import java.util.Objects;
 
 public final class TargetPracticeStats {
 
+    private static final String CSV_HEADER =
+            "trial,elapsedMillis,targetX,targetY,targetWidth,targetHeight," +
+            "startX,startY,acquiredX,acquiredY,pathLengthPixels," +
+            "directDistancePixels,centerErrorPixels,pathEfficiencyPercent," +
+            "speedPixelsPerSecond,sampleCount";
+
     private final List<TrialResult> completedTrials = new ArrayList<>();
     private int skippedTrials;
 
@@ -38,11 +44,25 @@ public final class TargetPracticeStats {
 
     public String toCsv() {
         StringBuilder csv = new StringBuilder();
-        csv.append("trial,elapsedMillis,targetX,targetY,targetWidth,targetHeight,")
-           .append("startX,startY,acquiredX,acquiredY,pathLengthPixels,")
-           .append("directDistancePixels,centerErrorPixels,pathEfficiencyPercent,")
-           .append("speedPixelsPerSecond,sampleCount\n");
+        csv.append(CSV_HEADER).append('\n');
+        appendCsvRows(csv, null);
+        return csv.toString();
+    }
+
+    public static String benchmarkCsv(TargetPracticeStats mouse,
+                                      TargetPracticeStats mousemaster) {
+        Objects.requireNonNull(mouse);
+        Objects.requireNonNull(mousemaster);
+        StringBuilder csv = new StringBuilder("method,").append(CSV_HEADER).append('\n');
+        mouse.appendCsvRows(csv, "mouse");
+        mousemaster.appendCsvRows(csv, "mousemaster");
+        return csv.toString();
+    }
+
+    private void appendCsvRows(StringBuilder csv, String method) {
         for (TrialResult trial : completedTrials) {
+            if (method != null)
+                csv.append(method).append(',');
             csv.append(String.format(Locale.ROOT,
                     "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d%n",
                     trial.index(), trial.elapsedMillis(),
@@ -54,7 +74,6 @@ public final class TargetPracticeStats {
                     trial.centerErrorPixels(), trial.pathEfficiencyPercent(),
                     trial.speedPixelsPerSecond(), trial.sampleCount()));
         }
-        return csv.toString();
     }
 
     static SessionSummary summarize(List<TrialResult> trials, int skippedTrials) {

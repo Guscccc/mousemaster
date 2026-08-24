@@ -304,6 +304,7 @@ public class ConfigurationParser {
                 new Property<>("cycle-next", Map.of()),
                 new Property<>("cycle-previous", Map.of()),
                 new Property<>("target-practice", Map.of()),
+                new Property<>("target-benchmark", Map.of()),
                 new Property<>("break-combo-preparation", Map.of()),
                 new Property<>("break-macro", Map.of()),
                 new Property<>("toggle-macro-recording", Map.of()),
@@ -368,6 +369,8 @@ public class ConfigurationParser {
         boolean logRedactKeys = false;
         boolean logToFile = false;
         boolean hideConsole = false;
+        int targetPracticeBenchmarkTrials =
+                TargetPracticeConfiguration.DEFAULT_BENCHMARK_TRIALS;
         Set<App> inputCaptureApps = Set.of();
         List<Set<Key>> inputCaptureReleaseComboKeyGroups = List.of();
         ComboMoveDuration defaultComboMoveDuration =
@@ -442,6 +445,11 @@ public class ConfigurationParser {
             }
             else if (propertyKey.equals("hide-console")) {
                 hideConsole = Boolean.parseBoolean(propertyValue);
+                continue;
+            }
+            else if (propertyKey.equals("target-practice.benchmark-trials")) {
+                targetPracticeBenchmarkTrials = parseUnsignedInteger(propertyValue,
+                        1, TargetPracticeConfiguration.MAX_BENCHMARK_TRIALS);
                 continue;
             }
             else if (propertyKey.equals("input-capture.apps")) {
@@ -578,6 +586,11 @@ public class ConfigurationParser {
                     .flatMap(Collection::stream)
                     .anyMatch(LaunchTargetPractice.class::isInstance))
                 referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
+            if (mode.comboMap.targetBenchmark != null &&
+                mode.comboMap.targetBenchmark.builder.values().stream()
+                    .flatMap(Collection::stream)
+                    .anyMatch(LaunchTargetPractice.class::isInstance))
+                referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
             if (mode.modeAfterUnhandledKeyPress.builder.get() != null)
                 referencedModes.add(mode.modeAfterUnhandledKeyPress.builder.get());
             if (mode.hintMesh.builder.modeAfterSelection() != null)
@@ -644,7 +657,8 @@ public class ConfigurationParser {
                                .map(keyResolver::resolve)
                                .collect(Collectors.toSet()),
                 new InputCaptureConfiguration(inputCaptureApps,
-                        inputCaptureReleaseComboKeyGroups));
+                        inputCaptureReleaseComboKeyGroups),
+                new TargetPracticeConfiguration(targetPracticeBenchmarkTrials));
     }
 
     private static Set<App> parseInputCaptureApps(String value,
@@ -1564,7 +1578,12 @@ public class ConfigurationParser {
             }
             case "target-practice" -> mode.comboMap.targetPractice.parseReferenceOr(propertyKey, propertyValue,
                     commandsByCombo -> setCommand(mode.comboMap.targetPractice.builder, propertyValue,
-                            new LaunchTargetPractice(), propertyKey, defaultComboMoveDuration,
+                            new LaunchTargetPractice(false), propertyKey, defaultComboMoveDuration,
+                            keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "target-benchmark" -> mode.comboMap.targetBenchmark.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.targetBenchmark.builder, propertyValue,
+                            new LaunchTargetPractice(true), propertyKey, defaultComboMoveDuration,
                             keyAliases, appAliases, keyResolver, allVariableNames),
                     childPropertiesByParentProperty, nonRootPropertyKeys);
             case "break-combo-preparation" -> mode.comboMap.breakComboPreparation.parseReferenceOr(propertyKey, propertyValue,
@@ -3831,6 +3850,7 @@ public class ConfigurationParser {
         Property<Map<Combo, List<Command>>> cycleNextPosition;
         Property<Map<Combo, List<Command>>> cyclePreviousPosition;
         Property<Map<Combo, List<Command>>> targetPractice;
+        Property<Map<Combo, List<Command>>> targetBenchmark;
         Property<Map<Combo, List<Command>>> breakComboPreparation;
         Property<Map<Combo, List<Command>>> breakMacro;
         Property<Map<Combo, List<Command>>> toggleMacroRecording;
@@ -3869,6 +3889,7 @@ public class ConfigurationParser {
             cycleNextPosition = new ComboMapProperty("cycle-next", modeName, propertyByKey);
             cyclePreviousPosition = new ComboMapProperty("cycle-previous", modeName, propertyByKey);
             targetPractice = new ComboMapProperty("target-practice", modeName, propertyByKey);
+            targetBenchmark = new ComboMapProperty("target-benchmark", modeName, propertyByKey);
             breakComboPreparation = new ComboMapProperty("break-combo-preparation", modeName, propertyByKey);
             breakMacro = new ComboMapProperty("break-macro", modeName, propertyByKey);
             toggleMacroRecording = new ComboMapProperty("toggle-macro-recording", modeName, propertyByKey);
@@ -3964,6 +3985,7 @@ public class ConfigurationParser {
             add(commandsByCombo, cycleNextPosition.builder);
             add(commandsByCombo, cyclePreviousPosition.builder);
             add(commandsByCombo, targetPractice.builder);
+            add(commandsByCombo, targetBenchmark.builder);
             add(commandsByCombo, breakComboPreparation.builder);
             add(commandsByCombo, breakMacro.builder);
             add(commandsByCombo, toggleMacroRecording.builder);

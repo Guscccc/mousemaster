@@ -3,6 +3,8 @@ package mousemaster;
 import mousemaster.platform.ActiveAppFinder;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +26,11 @@ class ComboWatcherEventIndexTest {
     private ComboWatcher watcher(List<String> configurationLines, List<Command> runCommands) {
         Configuration configuration = ConfigurationParser.parse(configurationLines,
                 KeyboardLayout.keyboardLayout("00000409", null));
+        return watcher(configuration, runCommands);
+    }
+
+    private ComboWatcher watcher(Configuration configuration,
+                                 List<Command> runCommands) {
         ModeMap modeMap = configuration.modeMap();
         ActiveAppFinder activeAppFinder = () -> new App("test.exe");
         CommandRunner commandRunner = new CommandRunner(null, null, null, null) {
@@ -198,5 +205,66 @@ class ComboWatcherEventIndexTest {
                 .filter(Command.StartMacroRecording.class::isInstance).count());
         assertEquals(1, runCommands.stream()
                 .filter(Command.StopMacroRecording.class::isInstance).count());
+    }
+
+    @Test
+    void shiftedTargetPracticeChordLaunchesOnlyBenchmark() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(List.of(
+                "idle-mode.target-practice=_{leftalt} +capslock",
+                "idle-mode.target-benchmark={#leftalt #leftshift} +capslock | " +
+                        "_{leftalt leftshift} +capslock"), runCommands);
+
+        press(watcher, "leftalt");
+        press(watcher, "leftshift");
+        press(watcher, "capslock");
+
+        List<Command.LaunchTargetPractice> launches =
+                runCommands.stream()
+                           .filter(Command.LaunchTargetPractice.class::isInstance)
+                           .map(Command.LaunchTargetPractice.class::cast)
+                           .toList();
+        assertEquals(List.of(new Command.LaunchTargetPractice(true)), launches);
+    }
+
+    @Test
+    void unshiftedTargetPracticeChordLaunchesOnlyOrdinaryPractice() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(List.of(
+                "idle-mode.target-practice=_{leftalt} +capslock",
+                "idle-mode.target-benchmark={#leftalt #leftshift} +capslock | " +
+                        "_{leftalt leftshift} +capslock"), runCommands);
+
+        press(watcher, "leftalt");
+        press(watcher, "capslock");
+
+        List<Command.LaunchTargetPractice> launches =
+                runCommands.stream()
+                           .filter(Command.LaunchTargetPractice.class::isInstance)
+                           .map(Command.LaunchTargetPractice.class::cast)
+                           .toList();
+        assertEquals(List.of(new Command.LaunchTargetPractice(false)), launches);
+    }
+
+    @Test
+    void macConfigurationDoesNotAlsoLaunchOrdinaryPracticeForBenchmarkChord()
+            throws Exception {
+        Configuration configuration = ConfigurationParser.parse(
+                PropertiesReader.readPropertiesFile(Files.newBufferedReader(
+                        Path.of("configuration/user-custom-macos.properties"))),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(configuration, runCommands);
+
+        press(watcher, "leftalt");
+        press(watcher, "leftshift");
+        press(watcher, "capslock");
+
+        List<Command.LaunchTargetPractice> launches =
+                runCommands.stream()
+                           .filter(Command.LaunchTargetPractice.class::isInstance)
+                           .map(Command.LaunchTargetPractice.class::cast)
+                           .toList();
+        assertEquals(List.of(new Command.LaunchTargetPractice(true)), launches);
     }
 }

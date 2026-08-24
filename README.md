@@ -131,6 +131,15 @@ idle-mode.target-practice=+enablemod +targetpractice | _{enablemod} +targetpract
 normal-mode.target-practice=+enablemod +targetpractice | _{enablemod} +targetpractice
 ```
 
+The macOS custom configuration also binds _alt + shift + capslock_ to
+`target-benchmark`. Benchmark mode runs 40 matched targets with the physical mouse,
+then repeats a mirrored copy of the same path with Mousemaster. Mirroring preserves
+target sizes and travel distances without revealing the second round's exact target
+locations in advance. Move into the target labeled `S` to start each round; the setup
+move is not timed. A side-by-side timing and accuracy comparison appears when both
+rounds finish. Set `target-practice.benchmark-trials` to change the number of targets
+in each round.
+
 Build the standard jar, then run the trainer entry point:
 
 ```powershell
@@ -144,6 +153,7 @@ Useful options:
 
 ```powershell
 java -cp target\mousemaster-91-jar-with-dependencies.jar mousemaster.TargetPracticeApplication --trials=30 --target-size=96 --csv=target-practice.csv
+java -cp target\mousemaster-91-jar-with-dependencies.jar mousemaster.TargetPracticeApplication --benchmark --trials=40 --csv=target-benchmark.csv
 ```
 
 While it is running, use Mousemaster's normal shortcuts (for example `f` for hint mode) to reach each target. The overlay is a normal frameless transparent full-screen window with only the target box and compact stats visible. It captures mouse clicks while it is in front, but it is not topmost by default, so switching focus to another window lets that window receive the mouse. There are no practice-specific keyboard shortcuts to conflict with your configuration. `--target-size` is the maximum box size; each target is randomized up to that size.

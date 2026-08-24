@@ -26,6 +26,18 @@ public class MacosScreens implements Screens {
         return screens;
     }
 
+    /**
+     * Returns both the full display geometry and the part where normal content is
+     * visible. On macOS, {@link QScreen#availableGeometry()} excludes reserved
+     * areas such as the menu bar and Dock.
+     */
+    public static Set<ScreenArea> screenAreas() {
+        Set<ScreenArea> screenAreas = new HashSet<>();
+        for (QScreen qScreen : QGuiApplication.screens())
+            screenAreas.add(screenArea(qScreen));
+        return screenAreas;
+    }
+
     public static Rectangle virtualDesktopBounds() {
         return Rectangle.union(screens().stream().map(Screen::rectangle).toList());
     }
@@ -53,6 +65,26 @@ public class MacosScreens implements Screens {
         finally {
             geometry.dispose();
         }
+    }
+
+    private static ScreenArea screenArea(QScreen qScreen) {
+        Screen screen = screen(qScreen);
+        QRect availableGeometry = qScreen.availableGeometry();
+        try {
+            Rectangle availableRectangle =
+                    new Rectangle(availableGeometry.x(), availableGeometry.y(),
+                            availableGeometry.width(), availableGeometry.height())
+                            .intersection(screen.rectangle());
+            if (availableRectangle.isEmpty())
+                availableRectangle = screen.rectangle();
+            return new ScreenArea(screen, availableRectangle);
+        }
+        finally {
+            availableGeometry.dispose();
+        }
+    }
+
+    public record ScreenArea(Screen screen, Rectangle availableRectangle) {
     }
 
 }
