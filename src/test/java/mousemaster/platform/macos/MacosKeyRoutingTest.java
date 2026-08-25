@@ -37,4 +37,14 @@ class MacosKeyRoutingTest {
         assertEquals(MOUSEMASTER, routing.release(key, true));
         assertEquals(OPERATING_SYSTEM, routing.press(key, true));
     }
+
+    @Test
+    void shortcutKeyKeepsOperatingSystemRouteAfterModifierIsReleased() {
+        MacosKeyRouting routing = new MacosKeyRouting();
+
+        assertEquals(MOUSEMASTER, routing.press(Key.leftwin, false));
+        assertEquals(OPERATING_SYSTEM, routing.press(Key.ofName("c"), true));
+        assertEquals(MOUSEMASTER, routing.release(Key.leftwin, false));
+        assertEquals(OPERATING_SYSTEM, routing.release(Key.ofName("c"), false));
+    }
 }

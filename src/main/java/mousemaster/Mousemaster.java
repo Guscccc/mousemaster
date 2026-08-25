@@ -321,6 +321,8 @@ public class Mousemaster {
         commandRunner.setMacroPlayer(macroPlayer);
         hintManager.setModeController(modeController);
         modeController.switchMode(Mode.IDLE_MODE_NAME);
+        platform.setPassThroughShortcutModifiers(
+                configuration.passThroughShortcutModifiers());
         platform.reset(mouseManager, keyboardManager,
                 configuration.modeMap(),
                 zoomManager,

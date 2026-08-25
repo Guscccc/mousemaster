@@ -1153,6 +1153,24 @@ input-capture.release-combo=leftctrl capturemod enter
 
 `input-capture.release-combo` is required when `input-capture.apps` is set.
 
+### macOS shortcut pass-through
+
+Mousemaster normally evaluates every physical key against the current mode's combos.
+On macOS, you can reserve one or more shortcut modifiers for the foreground
+application instead:
+
+```properties
+key-alias.win=leftwin rightwin
+macos.pass-through-shortcut-modifiers=win
+```
+
+While one of these modifiers is held, subsequent physical key presses, repeats, and
+matching releases bypass Mousemaster and keep their original route to macOS. The
+modifier event itself remains visible to Mousemaster so its internal held-key state
+stays correct. The bundled macOS custom configuration uses this for Command, making
+shortcuts such as Command+A, Command+C, and Command+V native in every Mousemaster mode.
+This property affects only the macOS event tap; the Windows keyboard hook is unchanged.
+
 ## Position history
 
 Position history allows you to save mouse positions and quickly return to them later. This feature can be used for frequently accessed UI elements or for creating custom navigation patterns.

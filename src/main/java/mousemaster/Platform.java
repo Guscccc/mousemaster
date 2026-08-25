@@ -8,6 +8,7 @@ import mousemaster.platform.Screens;
 import mousemaster.platform.UiAutomation;
 
 import java.util.List;
+import java.util.Set;
 
 public interface Platform extends ModeListener {
 
@@ -18,6 +19,9 @@ public interface Platform extends ModeListener {
     default void runInputStateUpdate(Runnable update) {
         update.run();
     }
+
+    /** Platform-specific shortcut modifiers whose chords bypass Mousemaster. */
+    default void setPassThroughShortcutModifiers(Set<Key> modifiers) {}
 
     void update(double delta);
 

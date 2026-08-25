@@ -172,6 +172,11 @@ public class MacosPlatform implements Platform {
     }
 
     @Override
+    public void setPassThroughShortcutModifiers(Set<Key> modifiers) {
+        keyboardEventTap.setPassThroughShortcutModifiers(modifiers);
+    }
+
+    @Override
     public void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {
         runInputStateUpdate(() -> {
             switch (input) {

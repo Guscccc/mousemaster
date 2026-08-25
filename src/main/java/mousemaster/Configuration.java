@@ -9,6 +9,7 @@ public record Configuration(
         boolean hideConsole, KeyboardLayout forcedActiveKeyboardLayout,
         Set<String> initiallySetVariables, Set<Key> virtualKeys,
         Set<Key> initiallyPressedVirtualKeys,
+        Set<Key> passThroughShortcutModifiers,
         InputCaptureConfiguration inputCapture,
         TargetPracticeConfiguration targetPractice) {
 

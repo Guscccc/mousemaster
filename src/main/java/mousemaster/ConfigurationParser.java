@@ -369,6 +369,7 @@ public class ConfigurationParser {
         boolean logRedactKeys = false;
         boolean logToFile = false;
         boolean hideConsole = false;
+        Set<Key> passThroughShortcutModifiers = Set.of();
         int targetPracticeBenchmarkTrials =
                 TargetPracticeConfiguration.DEFAULT_BENCHMARK_TRIALS;
         Set<App> inputCaptureApps = Set.of();
@@ -459,6 +460,12 @@ public class ConfigurationParser {
             else if (propertyKey.equals("input-capture.release-combo")) {
                 inputCaptureReleaseComboKeyGroups =
                         parseInputCaptureReleaseCombo(propertyValue, keyAliases, keyResolver);
+                continue;
+            }
+            else if (propertyKey.equals(
+                    "macos.pass-through-shortcut-modifiers")) {
+                passThroughShortcutModifiers =
+                        parseKeySet(propertyValue, keyAliases, keyResolver);
                 continue;
             }
             else if (propertyKey.startsWith("variable.")) {
@@ -656,6 +663,7 @@ public class ConfigurationParser {
                                .stream()
                                .map(keyResolver::resolve)
                                .collect(Collectors.toSet()),
+                Set.copyOf(passThroughShortcutModifiers),
                 new InputCaptureConfiguration(inputCaptureApps,
                         inputCaptureReleaseComboKeyGroups),
                 new TargetPracticeConfiguration(targetPracticeBenchmarkTrials));
@@ -690,6 +698,15 @@ public class ConfigurationParser {
             throw new IllegalArgumentException(
                     "input-capture.release-combo must contain at least one key or key alias");
         return groups;
+    }
+
+    private static Set<Key> parseKeySet(String value,
+                                        Map<String, KeyAlias> keyAliases,
+                                        KeyResolver keyResolver) {
+        return parseInputCaptureReleaseCombo(value, keyAliases, keyResolver)
+                .stream()
+                .flatMap(Set::stream)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static List<Combo> deriveSelectCombosFromHintSelectionKeys(ModeBuilder mode,

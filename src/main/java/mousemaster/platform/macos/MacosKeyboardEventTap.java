@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +42,7 @@ public final class MacosKeyboardEventTap {
     private final MacosKeyRouting keyRouting = new MacosKeyRouting();
     private final MacosCapsLockProcessor capsLockProcessor;
     private final MacosCapsLockMonitor capsLockMonitor;
+    private volatile Set<Key> passThroughShortcutModifiers = Set.of();
     /** A consumed press also requires consuming its repeats and matching physical release. */
     private final Set<Key> eatenPressedKeys = new HashSet<>();
     private final CoreGraphics.CGEventTapCallback callback = this::callback;
@@ -163,14 +165,19 @@ public final class MacosKeyboardEventTap {
             // The earlier HID tap and physical monitor jointly provide Caps Lock down/up.
             if (key.equals(Key.capslock))
                 return event;
+            boolean passThroughShortcut = passThroughShortcut(key,
+                    CoreGraphics.INSTANCE.CGEventGetFlags(event),
+                    passThroughShortcutModifiers);
 
             boolean eaten;
             if (type == CoreGraphics.keyDown) {
                 boolean autoRepeat = CoreGraphics.INSTANCE.CGEventGetIntegerValueField(
                         event, CoreGraphics.keyboardEventAutorepeat) != 0;
                 MacosKeyRouting.Route route = autoRepeat ?
-                        keyRouting.repeat(key, inputCaptureState.captured()) :
-                        keyRouting.press(key, inputCaptureState.captured());
+                        keyRouting.repeat(key, inputCaptureState.captured() ||
+                                passThroughShortcut) :
+                        keyRouting.press(key, inputCaptureState.captured() ||
+                                passThroughShortcut);
                 if (!autoRepeat)
                     inputCaptureState.keyPressed(key);
                 if (route == MacosKeyRouting.Route.OPERATING_SYSTEM)
@@ -183,7 +190,8 @@ public final class MacosKeyboardEventTap {
             }
             else if (type == CoreGraphics.keyUp) {
                 MacosKeyRouting.Route route =
-                        keyRouting.release(key, inputCaptureState.captured());
+                        keyRouting.release(key, inputCaptureState.captured() ||
+                                passThroughShortcut);
                 inputCaptureState.keyReleased(key);
                 if (route == MacosKeyRouting.Route.OPERATING_SYSTEM)
                     return event;
@@ -194,8 +202,10 @@ public final class MacosKeyboardEventTap {
                 boolean press = MacosVirtualKey.modifierPressed(key,
                         CoreGraphics.INSTANCE.CGEventGetFlags(event));
                 MacosKeyRouting.Route route = press ?
-                        keyRouting.press(key, inputCaptureState.captured()) :
-                        keyRouting.release(key, inputCaptureState.captured());
+                        keyRouting.press(key, inputCaptureState.captured() ||
+                                passThroughShortcut) :
+                        keyRouting.release(key, inputCaptureState.captured() ||
+                                passThroughShortcut);
                 if (press)
                     inputCaptureState.keyPressed(key);
                 else
@@ -227,6 +237,27 @@ public final class MacosKeyboardEventTap {
                type == CoreGraphics.leftMouseDragged ||
                type == CoreGraphics.rightMouseDragged ||
                type == CoreGraphics.otherMouseDragged;
+    }
+
+    static boolean passThroughShortcut(Key eventKey, long eventFlags,
+                                       Set<Key> modifiers) {
+        if (modifiers.isEmpty() || modifiers.contains(eventKey))
+            return false;
+        return modifiers.stream().anyMatch(
+                modifier -> MacosVirtualKey.modifierPressed(modifier, eventFlags));
+    }
+
+    void setPassThroughShortcutModifiers(Set<Key> modifiers) {
+        Set<Key> copiedModifiers = Set.copyOf(modifiers);
+        List<Key> invalidModifiers = copiedModifiers.stream()
+                                                     .filter(key ->
+                                                             !MacosVirtualKey.isModifier(key))
+                                                     .toList();
+        if (!invalidModifiers.isEmpty())
+            throw new IllegalArgumentException(
+                    "macos.pass-through-shortcut-modifiers contains non-modifier keys: " +
+                    invalidModifiers);
+        passThroughShortcutModifiers = copiedModifiers;
     }
 
     void configureInputCapture(InputCaptureConfiguration configuration, App activeApp,

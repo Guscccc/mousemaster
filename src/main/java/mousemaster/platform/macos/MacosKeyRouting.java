@@ -16,30 +16,30 @@ final class MacosKeyRouting {
     private final Set<Key> mousemasterPressedKeys = new HashSet<>();
     private final Set<Key> operatingSystemPressedKeys = new HashSet<>();
 
-    Route press(Key key, boolean captured) {
+    Route press(Key key, boolean operatingSystemRoute) {
         if (mousemasterPressedKeys.contains(key))
             return Route.MOUSEMASTER;
         if (operatingSystemPressedKeys.contains(key))
             return Route.OPERATING_SYSTEM;
-        Route route = captured ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
+        Route route = operatingSystemRoute ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
         pressedKeys(route).add(key);
         return route;
     }
 
-    Route repeat(Key key, boolean captured) {
+    Route repeat(Key key, boolean operatingSystemRoute) {
         if (mousemasterPressedKeys.contains(key))
             return Route.MOUSEMASTER;
         if (operatingSystemPressedKeys.contains(key))
             return Route.OPERATING_SYSTEM;
-        return captured ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
+        return operatingSystemRoute ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
     }
 
-    Route release(Key key, boolean captured) {
+    Route release(Key key, boolean operatingSystemRoute) {
         if (mousemasterPressedKeys.remove(key))
             return Route.MOUSEMASTER;
         if (operatingSystemPressedKeys.remove(key))
             return Route.OPERATING_SYSTEM;
-        return captured ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
+        return operatingSystemRoute ? Route.OPERATING_SYSTEM : Route.MOUSEMASTER;
     }
 
     private Set<Key> pressedKeys(Route route) {
