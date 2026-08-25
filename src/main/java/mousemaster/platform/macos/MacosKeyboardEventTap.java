@@ -8,6 +8,7 @@ import mousemaster.KeyEvent;
 import mousemaster.KeyEvent.PressKeyEvent;
 import mousemaster.KeyEvent.ReleaseKeyEvent;
 import mousemaster.KeyboardLayout;
+import mousemaster.LeftButtonPressListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +38,7 @@ public final class MacosKeyboardEventTap {
     private final Supplier<KeyboardLayout> keyboardLayout;
     private final Function<KeyEvent, Boolean> eventProcessor;
     private final Supplier<Instant> clock;
+    private final LeftButtonPressListener leftButtonPressListener;
     private final MacosInputCaptureState inputCaptureState =
             new MacosInputCaptureState();
     private final MacosKeyRouting keyRouting = new MacosKeyRouting();
@@ -57,10 +59,12 @@ public final class MacosKeyboardEventTap {
 
     public MacosKeyboardEventTap(Supplier<KeyboardLayout> keyboardLayout,
                                  Function<KeyEvent, Boolean> eventProcessor,
-                                 Supplier<Instant> clock) {
+                                 Supplier<Instant> clock,
+                                 LeftButtonPressListener leftButtonPressListener) {
         this.keyboardLayout = keyboardLayout;
         this.eventProcessor = eventProcessor;
         this.clock = clock;
+        this.leftButtonPressListener = leftButtonPressListener;
         capsLockProcessor = new MacosCapsLockProcessor(
                 eventProcessor, clock, new MacosCapsLockState(),
                 inputCaptureState::captured);
@@ -75,13 +79,7 @@ public final class MacosKeyboardEventTap {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         thread = new Thread(() -> {
             try {
-                long mask = CoreGraphics.eventMaskBit(CoreGraphics.keyDown) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.keyUp) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.flagsChanged) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.mouseMoved) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDragged) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.rightMouseDragged) |
-                            CoreGraphics.eventMaskBit(CoreGraphics.otherMouseDragged);
+                long mask = eventMask();
                 capsLockEventTap = CoreGraphics.INSTANCE.CGEventTapCreate(
                         CoreGraphics.hidEventTap, CoreGraphics.headInsertEventTap,
                         CoreGraphics.eventTapOptionDefault,
@@ -142,6 +140,13 @@ public final class MacosKeyboardEventTap {
                 type == CoreGraphics.tapDisabledByUserInput) {
                 logger.warn("The macOS keyboard event tap was disabled; enabling it again");
                 CoreGraphics.INSTANCE.CGEventTapEnable(eventTap, true);
+                return event;
+            }
+            if (type == CoreGraphics.leftMouseDown) {
+                CoreGraphics.CGPoint.ByValue location =
+                        CoreGraphics.INSTANCE.CGEventGetLocation(event);
+                leftButtonPressListener.pressed((int) Math.round(location.x),
+                        (int) Math.round(location.y), System.nanoTime());
                 return event;
             }
             if (CoreGraphics.INSTANCE.CGEventGetIntegerValueField(event,
@@ -237,6 +242,17 @@ public final class MacosKeyboardEventTap {
                type == CoreGraphics.leftMouseDragged ||
                type == CoreGraphics.rightMouseDragged ||
                type == CoreGraphics.otherMouseDragged;
+    }
+
+    static long eventMask() {
+        return CoreGraphics.eventMaskBit(CoreGraphics.keyDown) |
+               CoreGraphics.eventMaskBit(CoreGraphics.keyUp) |
+               CoreGraphics.eventMaskBit(CoreGraphics.flagsChanged) |
+               CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDown) |
+               CoreGraphics.eventMaskBit(CoreGraphics.mouseMoved) |
+               CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDragged) |
+               CoreGraphics.eventMaskBit(CoreGraphics.rightMouseDragged) |
+               CoreGraphics.eventMaskBit(CoreGraphics.otherMouseDragged);
     }
 
     static boolean passThroughShortcut(Key eventKey, long eventFlags,

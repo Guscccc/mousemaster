@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeImageMetadataTest {
@@ -23,6 +24,15 @@ class NativeImageMetadataTest {
         assertRegistered(metadataDirectory.resolve("reachability-metadata.json"));
     }
 
+    @Test
+    void targetPracticeWindowDoesNotDispatchMouseEventsThroughQtJambi()
+            throws IOException {
+        String source = Files.readString(Path.of("src", "main", "java",
+                "mousemaster", "TargetPracticeApplication.java"));
+        assertFalse(source.contains("QMouseEvent"));
+        assertFalse(source.contains("QPushButton"));
+    }
+
     private static void assertRegistered(Path metadataPath) throws IOException {
         String metadata = Files.readString(metadataPath);
         int classIndex = metadata.indexOf(STATUS_WIDGET);
@@ -34,4 +44,5 @@ class NativeImageMetadataTest {
         assertTrue(classEntry.contains("paintEvent"),
                 "paintEvent missing for " + STATUS_WIDGET + " in " + metadataPath);
     }
+
 }

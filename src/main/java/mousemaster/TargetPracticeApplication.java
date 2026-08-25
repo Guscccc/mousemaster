@@ -9,7 +9,6 @@ import io.qt.gui.QColor;
 import io.qt.gui.QCursor;
 import io.qt.gui.QFont;
 import io.qt.gui.QFontMetrics;
-import io.qt.gui.QMouseEvent;
 import io.qt.gui.QPaintEvent;
 import io.qt.gui.QPainter;
 import io.qt.gui.QPen;
@@ -32,6 +31,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Random;
 
+import mousemaster.platform.macos.CoreGraphics;
 import mousemaster.platform.macos.MacosScreens;
 import mousemaster.platform.windows.WindowsScreen;
 
@@ -82,6 +82,7 @@ public final class TargetPracticeApplication {
     private boolean benchmarkStartTargetArmed;
     private boolean sessionComplete;
     private boolean closed;
+    private boolean wasStandaloneLeftButtonPressed;
     private final int maxTargetSize;
 
     private TargetPracticeApplication(Options options, boolean exitProcessOnClose) {
@@ -175,6 +176,17 @@ public final class TargetPracticeApplication {
             TargetPracticeApplication application = embeddedApplication;
             if (application != null)
                 application.hintSelected(x, y);
+        });
+    }
+
+    public static void leftButtonPressedFromMousemaster(int x, int y,
+                                                        long pressNanos) {
+        TargetPracticeApplication application = embeddedApplication;
+        if (application == null || !application.isOpen())
+            return;
+        QtManager.runLater(() -> {
+            if (embeddedApplication == application && application.isOpen())
+                application.leftClick(x, y, pressNanos);
         });
     }
 
@@ -324,6 +336,8 @@ public final class TargetPracticeApplication {
 
     private void poll() {
         long now = System.nanoTime();
+        if (exitProcessOnClose)
+            pollStandaloneLeftButton(now);
         if (sessionComplete) {
             repaint();
             return;
@@ -596,6 +610,23 @@ public final class TargetPracticeApplication {
                 null;
     }
 
+    private void pollStandaloneLeftButton(long now) {
+        boolean pressed;
+        if (Os.macos)
+            pressed = CoreGraphics.INSTANCE.CGEventSourceButtonState(
+                    CoreGraphics.hidSystemState, CoreGraphics.leftButton);
+        else if (Os.windows)
+            pressed = User32.INSTANCE.GetAsyncKeyState(1) < 0;
+        else
+            return;
+        if (pressed && !wasStandaloneLeftButtonPressed) {
+            CursorPoint pointer = currentPointer();
+            if (pointer != null)
+                leftClick(pointer.x(), pointer.y(), now);
+        }
+        wasStandaloneLeftButtonPressed = pressed;
+    }
+
     private void completeCurrentTrial(long now, CursorPoint pointer) {
         if (currentTrial == null)
             return;
@@ -777,16 +808,6 @@ public final class TargetPracticeApplication {
     }
 
     private final class PracticeWindow extends QWidget {
-
-        @Override
-        protected void mousePressEvent(QMouseEvent event) {
-            if (event.button() == Qt.MouseButton.LeftButton) {
-                leftClick(event.globalX(), event.globalY(), System.nanoTime());
-                event.accept();
-                return;
-            }
-            super.mousePressEvent(event);
-        }
 
         @Override
         protected void paintEvent(QPaintEvent event) {

@@ -40,6 +40,8 @@ public class Mousemaster {
         this.runtimeMacroManager = new RuntimeMacroManager(platform.clock(),
                 configurationPath.toAbsolutePath().resolveSibling("mousemaster.macros"));
         platform.setRuntimeMacroManager(runtimeMacroManager);
+        platform.setLeftButtonPressListener(
+                TargetPracticeApplication::leftButtonPressedFromMousemaster);
         this.activeKeyboardLayout = platform.activeKeyboardLayout();
         QtManager.initialize();
         loadConfiguration(true);

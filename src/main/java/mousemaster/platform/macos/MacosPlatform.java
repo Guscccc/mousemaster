@@ -7,6 +7,7 @@ import mousemaster.KeyEvent.PressKeyEvent;
 import mousemaster.KeyEvent.ReleaseKeyEvent;
 import mousemaster.KeyRegurgitator;
 import mousemaster.KeyboardLayout;
+import mousemaster.LeftButtonPressListener;
 import mousemaster.InputCaptureConfiguration;
 import mousemaster.HintMeshConfiguration;
 import mousemaster.KeyboardManager;
@@ -67,6 +68,8 @@ public class MacosPlatform implements Platform {
     private final boolean keyRegurgitationEnabled;
     private final String simulationKeyEvents;
     private final MacosKeyboardEventTap keyboardEventTap;
+    private volatile LeftButtonPressListener leftButtonPressListener =
+            LeftButtonPressListener.NOOP;
     /** The tap waits for the main thread to decide whether the original event is eaten. */
     private final LinkedBlockingDeque<QueuedKeyEvent> keyEventQueue =
             new LinkedBlockingDeque<>();
@@ -92,7 +95,9 @@ public class MacosPlatform implements Platform {
         if (!multipleInstancesAllowed && !acquireSingleInstanceLock())
             throw new IllegalStateException("Another instance is already running");
         keyboardEventTap = new MacosKeyboardEventTap(
-                () -> keyboard.activeKeyboardLayout, this::keyEventFromTap, clock::now);
+                () -> keyboard.activeKeyboardLayout, this::keyEventFromTap, clock::now,
+                (x, y, pressNanos) ->
+                        leftButtonPressListener.pressed(x, y, pressNanos));
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown));
         handleTerminationSignals();
     }
@@ -169,6 +174,11 @@ public class MacosPlatform implements Platform {
     @Override
     public void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {
         this.runtimeMacroManager = runtimeMacroManager;
+    }
+
+    @Override
+    public void setLeftButtonPressListener(LeftButtonPressListener listener) {
+        leftButtonPressListener = listener;
     }
 
     @Override

@@ -14,6 +14,8 @@ public interface Platform extends ModeListener {
 
     default void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {}
 
+    default void setLeftButtonPressListener(LeftButtonPressListener listener) {}
+
     default void replayRuntimeMacroInput(RuntimeMacroManager.Input input) {}
 
     default void runInputStateUpdate(Runnable update) {

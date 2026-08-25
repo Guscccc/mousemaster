@@ -65,6 +65,8 @@ public class WindowsPlatform implements Platform {
     private ModeMap modeMap;
     private ZoomManager zoomManager;
     private RuntimeMacroManager runtimeMacroManager;
+    private volatile LeftButtonPressListener leftButtonPressListener =
+            LeftButtonPressListener.NOOP;
     private final Map<Key, AtomicReference<Double>> currentlyPressedNotEatenKeys = new HashMap<>();
     private WinUser.HHOOK keyboardHook;
     private WinUser.HHOOK mouseHook;
@@ -407,6 +409,11 @@ public class WindowsPlatform implements Platform {
     @Override
     public void setRuntimeMacroManager(RuntimeMacroManager runtimeMacroManager) {
         this.runtimeMacroManager = runtimeMacroManager;
+    }
+
+    @Override
+    public void setLeftButtonPressListener(LeftButtonPressListener listener) {
+        leftButtonPressListener = listener;
     }
 
     @Override
@@ -1052,6 +1059,9 @@ public class WindowsPlatform implements Platform {
             WinDef.POINT mousePosition = info.pt;
             latestMousePosition.set(encodeMousePosition(mousePosition.x,
                     mousePosition.y));
+            if (wParam.intValue() == 0x0201)
+                leftButtonPressListener.pressed(mousePosition.x, mousePosition.y,
+                        System.nanoTime());
             boolean injected = (info.flags & ExtendedUser32.LLMHF_INJECTED) ==
                                ExtendedUser32.LLMHF_INJECTED;
             if (!injected) {

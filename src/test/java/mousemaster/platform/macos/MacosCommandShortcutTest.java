@@ -14,9 +14,16 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MacosCommandShortcutTest {
+
+    @Test
+    void eventTapObservesLeftMousePresses() {
+        assertNotEquals(0, MacosKeyboardEventTap.eventMask() &
+                           CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDown));
+    }
 
     @Test
     void macConfigurationPassesEveryCommandLetterChordToTheOperatingSystem()
