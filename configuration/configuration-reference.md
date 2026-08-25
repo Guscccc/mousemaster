@@ -1280,7 +1280,11 @@ This feature is especially useful for:
 ## Target practice
 
 The `target-practice` command opens the built-in transparent target practice overlay for
-training Mousemaster hint-mode movement. It shows a randomly sized target box and compact performance feedback while leaving regular Mousemaster shortcuts in charge. The overlay is a normal frameless transparent full-screen window. It captures mouse clicks while it is in front, but is not topmost by default.
+training Mousemaster hint-mode movement. It shows a randomly sized target box and
+completes it after the pointer briefly dwells inside. Compact performance feedback is
+shown while regular Mousemaster shortcuts remain in charge. The overlay is a normal
+frameless transparent full-screen window. It captures mouse clicks while it is in
+front, but is not topmost by default.
 
 ```properties
 key-alias.targetpractice=capslock
@@ -1296,8 +1300,9 @@ The `target-benchmark` command opens the same overlay in a two-round comparison 
 It presents a matched path first for the physical mouse and then a horizontally
 mirrored copy for Mousemaster, preserving target sizes and travel distances without
 giving the second round the exact locations in advance. Each round begins at an
-untimed target labeled `S`, and the completed session reports timing and center-error
-results side by side. For example:
+untimed target labeled `S`. Timed benchmark targets complete only when they are
+left-clicked; merely dwelling over them does not count. The completed session reports
+timing and click-position center-error results side by side. For example:
 
 ```properties
 target-practice.benchmark-trials=40

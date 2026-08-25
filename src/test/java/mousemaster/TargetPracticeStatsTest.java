@@ -196,6 +196,29 @@ class TargetPracticeStatsTest {
     }
 
     @Test
+    void onlyBenchmarkClicksInsideTheTargetCountAsHits() {
+        TargetBox target = new TargetBox(10, 20, 30, 40);
+
+        assertTrue(TargetPracticeApplication.benchmarkClickHitsTarget(
+                true, target, 10, 20));
+        assertTrue(TargetPracticeApplication.benchmarkClickHitsTarget(
+                true, target, 39, 59));
+        assertFalse(TargetPracticeApplication.benchmarkClickHitsTarget(
+                true, target, 40, 59));
+        assertFalse(TargetPracticeApplication.benchmarkClickHitsTarget(
+                false, target, 20, 30));
+        assertFalse(TargetPracticeApplication.benchmarkClickHitsTarget(
+                true, null, 20, 30));
+    }
+
+    @Test
+    void dwellCompletesPracticeButNotBenchmarkTargets() {
+        assertTrue(TargetPracticeApplication.dwellCompletesTarget(false, true));
+        assertFalse(TargetPracticeApplication.dwellCompletesTarget(false, false));
+        assertFalse(TargetPracticeApplication.dwellCompletesTarget(true, true));
+    }
+
+    @Test
     void configurationParser_canOpenTargetPracticeAndEnterPracticeMode() {
         KeyboardLayout keyboardLayout =
                 new KeyboardLayout("test", "test", "test", "test", null,

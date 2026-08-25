@@ -9,6 +9,7 @@ import io.qt.gui.QColor;
 import io.qt.gui.QCursor;
 import io.qt.gui.QFont;
 import io.qt.gui.QFontMetrics;
+import io.qt.gui.QMouseEvent;
 import io.qt.gui.QPaintEvent;
 import io.qt.gui.QPainter;
 import io.qt.gui.QPen;
@@ -343,9 +344,32 @@ public final class TargetPracticeApplication {
         if (pointer == null)
             return;
         currentTrial.sample(pointer, now);
-        if (currentTrial.dwellSatisfied(now, options.dwellMillis()))
+        if (dwellCompletesTarget(options.benchmark(),
+                currentTrial.dwellSatisfied(now, options.dwellMillis())))
             completeCurrentTrial(now, pointer);
         repaint();
+    }
+
+    private void leftClick(int x, int y, long now) {
+        if (sessionComplete || currentTrial == null ||
+            !benchmarkClickHitsTarget(options.benchmark(), currentTarget, x, y))
+            return;
+        CursorPoint pointer = new CursorPoint(x, y);
+        DiagnosticLogger.log("TargetPractice benchmark target clicked stage=" +
+                             benchmarkStage + " index=" +
+                             (benchmarkTargetIndex + 1) + " pointer=" + pointer);
+        completeCurrentTrial(now, pointer);
+        repaint();
+    }
+
+    static boolean benchmarkClickHitsTarget(boolean benchmark, TargetBox target,
+                                            int x, int y) {
+        return benchmark && target != null && target.contains(x, y);
+    }
+
+    static boolean dwellCompletesTarget(boolean benchmark,
+                                        boolean dwellSatisfied) {
+        return !benchmark && dwellSatisfied;
     }
 
     private void prepareBenchmark() {
@@ -755,6 +779,16 @@ public final class TargetPracticeApplication {
     private final class PracticeWindow extends QWidget {
 
         @Override
+        protected void mousePressEvent(QMouseEvent event) {
+            if (event.button() == Qt.MouseButton.LeftButton) {
+                leftClick(event.globalX(), event.globalY(), System.nanoTime());
+                event.accept();
+                return;
+            }
+            super.mousePressEvent(event);
+        }
+
+        @Override
         protected void paintEvent(QPaintEvent event) {
             QPainter painter = new QPainter(this);
             try {
@@ -907,13 +941,13 @@ public final class TargetPracticeApplication {
                 case MOUSE_READY ->
                         "MOUSE ROUND — move the physical mouse into S to begin";
                 case MOUSE_RUNNING ->
-                        "MOUSE ROUND — physical mouse only  " +
+                        "MOUSE ROUND — left-click each target  " +
                         (mouseBenchmarkStats.completedTrials().size() + 1) + "/" +
                         benchmarkTargets.size();
                 case MOUSEMASTER_READY ->
                         "MOUSE ROUND COMPLETE — F-select S to begin Mousemaster";
                 case MOUSEMASTER_RUNNING ->
-                        "MOUSEMASTER ROUND — F hints only  " +
+                        "MOUSEMASTER ROUND — F-select and left-click each target  " +
                         (mousemasterBenchmarkStats.completedTrials().size() + 1) + "/" +
                         benchmarkTargets.size();
                 case COMPLETE -> "";
