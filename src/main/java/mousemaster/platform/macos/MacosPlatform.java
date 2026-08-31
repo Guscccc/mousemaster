@@ -16,10 +16,12 @@ import mousemaster.ModeMap;
 import mousemaster.MouseManager;
 import mousemaster.MousePositionListener;
 import mousemaster.Platform;
+import mousemaster.ProcessMemorySnapshot;
 import mousemaster.Point;
 import mousemaster.QtManager;
 import mousemaster.ResolvedKeyMacroMove;
 import mousemaster.RuntimeMacroManager;
+import mousemaster.RuntimeDiagnostics;
 import mousemaster.ZoomManager;
 import mousemaster.MacroMoveDestination;
 import mousemaster.platform.ActiveAppFinder;
@@ -87,6 +89,7 @@ public class MacosPlatform implements Platform {
     private volatile boolean killProcessRequested;
     private boolean mousemasterIdle;
     private FileChannel singleInstanceChannel;
+    private final MacosProcessMemory processMemory = new MacosProcessMemory();
 
     public MacosPlatform(boolean multipleInstancesAllowed, boolean keyRegurgitationEnabled,
                          String simulationKeyEvents) {
@@ -124,6 +127,8 @@ public class MacosPlatform implements Platform {
         for (QueuedKeyEvent queued; (queued = keyEventQueue.poll()) != null;) {
             boolean physical = queued.eaten() != null;
             if (physical)
+                RuntimeDiagnostics.inputEventDequeued();
+            if (physical)
                 keyboard.physicalKeyEvent(queued.event());
             if (physical && queued.eaten().isCancelled())
                 continue;
@@ -155,12 +160,14 @@ public class MacosPlatform implements Platform {
 
     private boolean keyEventFromTap(KeyEvent keyEvent) {
         CompletableFuture<Boolean> eaten = new CompletableFuture<>();
+        RuntimeDiagnostics.inputEventQueued();
         keyEventQueue.add(new QueuedKeyEvent(keyEvent, eaten));
         try {
             return eaten.get(150, TimeUnit.MILLISECONDS);
         }
         catch (Exception e) {
             eaten.cancel(false);
+            RuntimeDiagnostics.inputDecisionTimedOut();
             logger.warn("Timed out deciding whether to consume " + keyEvent +
                     "; passing the original event through");
             return false;
@@ -169,6 +176,11 @@ public class MacosPlatform implements Platform {
 
     @Override
     public void pumpEvents() {
+    }
+
+    @Override
+    public ProcessMemorySnapshot processMemorySnapshot() {
+        return processMemory.snapshot();
     }
 
     @Override

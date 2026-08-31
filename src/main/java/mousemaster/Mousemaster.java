@@ -30,12 +30,14 @@ public class Mousemaster {
     private KeyboardLayout forcedActiveKeyboardLayout;
     private final boolean preWarmHints;
     private final RuntimeMacroManager runtimeMacroManager;
+    private final RuntimeDiagnostics runtimeDiagnostics;
     private boolean logToFileEnabledByConfiguration;
 
     public Mousemaster(Path configurationPath, Platform platform, boolean preWarmHints)
             throws IOException {
         this.configurationPath = configurationPath;
         this.platform = platform;
+        this.runtimeDiagnostics = new RuntimeDiagnostics(platform);
         this.preWarmHints = preWarmHints;
         this.runtimeMacroManager = new RuntimeMacroManager(platform.clock(),
                 configurationPath.toAbsolutePath().resolveSibling("mousemaster.macros"));
@@ -71,10 +73,16 @@ public class Mousemaster {
 
     public void run() throws InterruptedException {
         long previousIterationBeginTime = System.nanoTime();
-        while (true) {
+        while (true)
+            previousIterationBeginTime = runLoopIteration(previousIterationBeginTime);
+    }
+
+    private long runLoopIteration(long previousIterationBeginTime)
+            throws InterruptedException {
+        try (QtManager.NativeEventLoopScope ignored =
+                     QtManager.nativeEventLoopScope()) {
             long iterationBeginTime = System.nanoTime();
             long deltaNanos = iterationBeginTime - previousIterationBeginTime;
-            previousIterationBeginTime = iterationBeginTime;
             double delta = deltaNanos / 1e9d;
             boolean traceEnabled = logger.isTraceEnabled();
             long timeBeforeOp = traceEnabled ? iterationBeginTime : 0;
@@ -154,6 +162,7 @@ public class Mousemaster {
                 runtimeMacroManager.update(delta, platform::replayRuntimeMacroInput);
             });
             runtimeMacroManager.flushPersistence();
+            runtimeDiagnostics.update(modeController.currentModeName());
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long macroPlayerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -174,6 +183,7 @@ public class Mousemaster {
                              "macroPlayerDuration = " + macroPlayerDuration + "ms");
             }
             platform.sleep();
+            return iterationBeginTime;
         }
     }
 
@@ -272,6 +282,8 @@ public class Mousemaster {
             runtimeMacroManager.hintSelected(x, y);
             TargetPracticeApplication.hintSelectedFromMousemaster(x, y);
         });
+        hintManager.setHintInputListener(
+                TargetPracticeApplication::hintInputFromMousemaster);
         commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
                 runtimeMacroManager, configuration.targetPractice());
         commandRunner.setInputStateUpdater(platform::runInputStateUpdate);

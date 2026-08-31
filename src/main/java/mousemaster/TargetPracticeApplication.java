@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 
 import mousemaster.platform.macos.CoreGraphics;
 import mousemaster.platform.macos.MacosScreens;
@@ -49,10 +50,12 @@ public final class TargetPracticeApplication {
     private static final int MACOS_EMBEDDED_TARGET_SIZE = 36;
     private static final int DEFAULT_TARGET_SIZE = 96;
     private static final int BENCHMARK_ROUND_START_DELAY_MS = 700;
+    private static final AtomicLong nextDiagnosticSessionId = new AtomicLong();
     private static volatile TargetPracticeApplication embeddedApplication;
 
     private final Options options;
     private final boolean exitProcessOnClose;
+    private final long diagnosticSessionId = nextDiagnosticSessionId.incrementAndGet();
     private final Random random;
     private final TargetPracticeStats stats = new TargetPracticeStats();
     private final TargetPracticeStats mouseBenchmarkStats = new TargetPracticeStats();
@@ -83,6 +86,7 @@ public final class TargetPracticeApplication {
     private boolean sessionComplete;
     private boolean closed;
     private boolean wasStandaloneLeftButtonPressed;
+    private boolean diagnosticSummaryLogged;
     private final int maxTargetSize;
 
     private TargetPracticeApplication(Options options, boolean exitProcessOnClose) {
@@ -111,8 +115,11 @@ public final class TargetPracticeApplication {
         TargetPracticeApplication app = new TargetPracticeApplication(options, true);
         app.start();
         while (app.isOpen()) {
-            QApplication.processEvents();
-            app.updateFromOwner();
+            try (QtManager.NativeEventLoopScope ignored =
+                         QtManager.nativeEventLoopScope()) {
+                QtManager.processEvents();
+                app.updateFromOwner();
+            }
             try {
                 Thread.sleep(POLL_INTERVAL_MS);
             } catch (InterruptedException e) {
@@ -170,13 +177,31 @@ public final class TargetPracticeApplication {
     }
 
     public static void hintSelectedFromMousemaster(int x, int y) {
-        if (embeddedApplication == null)
+        TargetPracticeApplication application = embeddedApplication;
+        if (application == null || !application.isOpen())
             return;
+        application.recordHintSelection(x, y, System.nanoTime());
         QtManager.runLater(() -> {
-            TargetPracticeApplication application = embeddedApplication;
-            if (application != null)
+            if (embeddedApplication == application && application.isOpen())
                 application.hintSelected(x, y);
         });
+    }
+
+    public static void hintInputFromMousemaster(HintInputEvent event) {
+        TargetPracticeApplication application = embeddedApplication;
+        if (application != null && application.isOpen())
+            application.recordHintInput(event);
+    }
+
+    public static void modeChangedFromMousemaster(String previousMode,
+                                                  String newMode,
+                                                  boolean previousHintMode,
+                                                  boolean newHintMode,
+                                                  long nanoTime) {
+        TargetPracticeApplication application = embeddedApplication;
+        if (application != null && application.isOpen())
+            application.recordModeChange(previousMode, newMode,
+                    previousHintMode, newHintMode, nanoTime);
     }
 
     public static void leftButtonPressedFromMousemaster(int x, int y,
@@ -235,7 +260,8 @@ public final class TargetPracticeApplication {
     }
 
     private void start() {
-        DiagnosticLogger.log("TargetPractice.start begin options=" + options);
+        DiagnosticLogger.log("TargetPractice.start begin session=" +
+                             diagnosticSessionId + " options=" + options);
         closed = false;
         PracticeGeometry practiceGeometry = choosePracticeGeometry(options);
         practiceBounds = practiceGeometry.overlayBounds();
@@ -255,6 +281,8 @@ public final class TargetPracticeApplication {
         window.setGeometry(practiceBounds.x(), practiceBounds.y(),
                 practiceBounds.width(), practiceBounds.height());
         window.show();
+        RuntimeDiagnostics.setPracticeState(options.benchmark() ?
+                "benchmark-starting" : "practice-running");
         DiagnosticLogger.log("TargetPractice window.show visible=" + window.isVisible() +
                              " geometry=" + practiceBounds);
         showAndFocus();
@@ -338,19 +366,15 @@ public final class TargetPracticeApplication {
         long now = System.nanoTime();
         if (exitProcessOnClose)
             pollStandaloneLeftButton(now);
-        if (sessionComplete) {
-            repaint();
+        if (sessionComplete)
             return;
-        }
         if (options.benchmark() && benchmarkStage.ready()) {
             pollBenchmarkStart(currentPointer(), now);
-            repaint();
             return;
         }
         if (currentTrial == null) {
             if (nextTargetNanos == 0 || now >= nextTargetNanos)
                 beginNextTrial(now);
-            repaint();
             return;
         }
 
@@ -360,8 +384,7 @@ public final class TargetPracticeApplication {
         currentTrial.sample(pointer, now);
         if (dwellCompletesTarget(options.benchmark(),
                 currentTrial.dwellSatisfied(now, options.dwellMillis())))
-            completeCurrentTrial(now, pointer);
-        repaint();
+            completeCurrentTrial(now, pointer, CompletionReason.DWELL);
     }
 
     private void leftClick(int x, int y, long now) {
@@ -372,8 +395,7 @@ public final class TargetPracticeApplication {
         DiagnosticLogger.log("TargetPractice benchmark target clicked stage=" +
                              benchmarkStage + " index=" +
                              (benchmarkTargetIndex + 1) + " pointer=" + pointer);
-        completeCurrentTrial(now, pointer);
-        repaint();
+        completeCurrentTrial(now, pointer, CompletionReason.CLICK);
     }
 
     static boolean benchmarkClickHitsTarget(boolean benchmark, TargetBox target,
@@ -418,6 +440,9 @@ public final class TargetPracticeApplication {
         nextTargetNanos = 0;
         lastResult = null;
         DiagnosticLogger.log("TargetPractice benchmark ready stage=" + readyStage);
+        RuntimeDiagnostics.setPracticeState("benchmark-" +
+                readyStage.name().toLowerCase(Locale.ROOT));
+        requestRepaint();
     }
 
     private void pollBenchmarkStart(CursorPoint pointer, long now) {
@@ -458,6 +483,88 @@ public final class TargetPracticeApplication {
         beginBenchmarkRound(System.nanoTime());
     }
 
+    private void recordModeChange(String previousMode, String newMode,
+                                  boolean previousHintMode,
+                                  boolean newHintMode, long nanoTime) {
+        TrialTracker trial = currentTrial;
+        if (trial == null)
+            return;
+        trial.recordModeChange(previousHintMode, newHintMode, nanoTime);
+        trial.addTelemetry("PracticeTelemetry event=mode session=" +
+                           diagnosticSessionId + " trial=" + trial.index +
+                           " method=" + diagnosticMethod() +
+                           " t=" + trial.elapsedMillis(nanoTime) + "ms" +
+                           " from=" + previousMode + " to=" + newMode +
+                           " hint=" + newHintMode +
+                           " hintEntries=" + trial.hintModeEntryCount);
+    }
+
+    private void recordHintInput(HintInputEvent event) {
+        TrialTracker trial = currentTrial;
+        if (trial == null)
+            return;
+        trial.recordHintInput(event);
+        String resolvedLabel = event.resolvedKey() == null ? "none" :
+                quote(event.resolvedKey().hintLabel());
+        String physicalKey = event.physicalKey() == null ? "none" :
+                quote(event.physicalKey().name());
+        trial.addTelemetry("PracticeTelemetry event=hint-input session=" +
+                           diagnosticSessionId + " trial=" + trial.index +
+                           " method=" + diagnosticMethod() +
+                           " t=" + trial.elapsedMillis(event.nanoTime()) + "ms" +
+                           " sinceHintOpen=" +
+                           telemetryMillis(trial.sinceHintOpenMillis(
+                                   event.nanoTime())) +
+                           " sincePreviousHintKey=" +
+                           telemetryMillis(trial.sincePreviousHintKeyMillis()) +
+                           " mode=" + event.modeName() +
+                           " physical=" + physicalKey +
+                           " label=" + resolvedLabel +
+                           " shiftHeld=" + event.shiftPressed() +
+                           " outcome=" + event.outcome().name().toLowerCase(Locale.ROOT) +
+                           " sequence=" + labels(event.sequenceAfter()) +
+                           " matchingHints=" + event.matchingHintCount() +
+                           " hintKeys=" + trial.hintKeyCount +
+                           " corrections=" + trial.correctionCount +
+                           " invalid=" + trial.invalidHintKeyCount);
+    }
+
+    private void recordHintSelection(int x, int y, long nanoTime) {
+        TrialTracker trial = currentTrial;
+        if (trial == null)
+            return;
+        CursorPoint pointer = new CursorPoint(x, y);
+        trial.recordHintSelection(pointer, nanoTime);
+        trial.addTelemetry("PracticeTelemetry event=hint-selected session=" +
+                           diagnosticSessionId + " trial=" + trial.index +
+                           " method=" + diagnosticMethod() +
+                           " t=" + trial.elapsedMillis(nanoTime) + "ms" +
+                           " pointer=" + pointer +
+                           " insideTarget=" +
+                           trial.target.contains(pointer.x(), pointer.y()) +
+                           " sequence=" + labels(trial.selectedHintSequence));
+    }
+
+    private String diagnosticMethod() {
+        return options.benchmark() ?
+                benchmarkStage.name().toLowerCase(Locale.ROOT) : "practice";
+    }
+
+    private static String labels(List<Key> keys) {
+        return keys.stream()
+                   .map(Key::hintLabel)
+                   .map(TargetPracticeApplication::quote)
+                   .toList()
+                   .toString();
+    }
+
+    private static String quote(String value) {
+        if (value == null)
+            return "none";
+        return '"' + value.replace("\\", "\\\\")
+                          .replace("\"", "\\\"") + '"';
+    }
+
     private void beginBenchmarkRound(long now) {
         benchmarkStage = benchmarkStage == BenchmarkStage.MOUSE_READY ?
                 BenchmarkStage.MOUSE_RUNNING : BenchmarkStage.MOUSEMASTER_RUNNING;
@@ -469,6 +576,9 @@ public final class TargetPracticeApplication {
                 now + BENCHMARK_ROUND_START_DELAY_MS * 1_000_000L;
         DiagnosticLogger.log("TargetPractice benchmark round started stage=" +
                              benchmarkStage);
+        RuntimeDiagnostics.setPracticeState("benchmark-" +
+                benchmarkStage.name().toLowerCase(Locale.ROOT));
+        requestRepaint();
     }
 
     private void beginNextTrial(long now) {
@@ -485,7 +595,16 @@ public final class TargetPracticeApplication {
                              " target=" + currentTarget);
         currentTrial =
                 new TrialTracker(trialIndex, currentTarget, pointer, now);
+        currentTrial.addTelemetry("PracticeTelemetry event=trial-begin session=" +
+                                  diagnosticSessionId + " trial=" + trialIndex +
+                                  " method=" + diagnosticMethod() +
+                                  " pointer=" + pointer +
+                                  " target=" + currentTarget +
+                                  " directDistance=" +
+                                  String.format(Locale.ROOT, "%.1fpx",
+                                          currentTrial.directDistanceToTargetCenter()));
         nextTargetNanos = 0;
+        requestRepaint();
     }
 
     private TargetBox randomTarget(CursorPoint pointer,
@@ -627,13 +746,16 @@ public final class TargetPracticeApplication {
         wasStandaloneLeftButtonPressed = pressed;
     }
 
-    private void completeCurrentTrial(long now, CursorPoint pointer) {
+    private void completeCurrentTrial(long now, CursorPoint pointer,
+                                      CompletionReason completionReason) {
         if (currentTrial == null)
             return;
-        TrialResult result = currentTrial.finish(pointer, now);
+        TrialTracker completedTrial = currentTrial;
+        TrialResult result = completedTrial.finish(pointer, now);
         TargetPracticeStats activeStats = activeStats();
         activeStats.recordHit(result);
         lastResult = result;
+        logCompletedTrial(completedTrial, result, completionReason, now);
         currentTrial = null;
         currentTarget = null;
         if (options.benchmark()) {
@@ -642,12 +764,61 @@ public final class TargetPracticeApplication {
                 completeBenchmarkRound(pointer);
             else
                 nextTargetNanos = now + options.nextDelayMillis() * 1_000_000L;
+            requestRepaint();
             return;
         }
         if (options.maxTrials() > 0 && stats.completedTrials().size() >= options.maxTrials())
             finishSession();
         else
             nextTargetNanos = now + options.nextDelayMillis() * 1_000_000L;
+        requestRepaint();
+    }
+
+    private void logCompletedTrial(TrialTracker trial, TrialResult result,
+                                   CompletionReason completionReason, long now) {
+        trial.addTelemetry("PracticeTelemetry event=trial-complete session=" +
+                           diagnosticSessionId + " trial=" + trial.index +
+                           " method=" + diagnosticMethod() +
+                           " completion=" +
+                           completionReason.name().toLowerCase(Locale.ROOT) +
+                           " total=" + result.elapsedMillis() + "ms" +
+                           " targetEntry=" +
+                           telemetryMillis(trial.targetEntryMillis()) +
+                           " activateHint=" +
+                           telemetryMillis(trial.hintActivationMillis()) +
+                           " firstKeyAfterHint=" +
+                           telemetryMillis(trial.firstKeyAfterHintMillis()) +
+                           " hintEntry=" +
+                           telemetryMillis(trial.hintEntryMillis()) +
+                           " selectionToTarget=" +
+                           telemetryMillis(trial.selectionToTargetEntryMillis()) +
+                           " selectionToComplete=" +
+                           telemetryMillis(trial.selectionToCompletionMillis(now)) +
+                           " hintEntries=" + trial.hintModeEntryCount +
+                           " hintKeys=" + trial.hintKeyCount +
+                           " shiftedHintKeys=" + trial.shiftedHintKeyCount +
+                           " corrections=" + trial.correctionCount +
+                           " invalid=" + trial.invalidHintKeyCount +
+                           " missedSelections=" +
+                           trial.missedHintSelectionCount +
+                           " sequence=" + labels(trial.selectedHintSequence) +
+                           " selectedPointer=" + trial.hintSelectedPointer +
+                           " pointer=" +
+                           new CursorPoint(result.acquiredX(), result.acquiredY()) +
+                           " centerError=" +
+                           String.format(Locale.ROOT, "%.1fpx",
+                                   result.centerErrorPixels()) +
+                           " path=" +
+                           String.format(Locale.ROOT, "%.1fpx",
+                                   result.pathLengthPixels()) +
+                           " efficiency=" +
+                           String.format(Locale.ROOT, "%.1f%%",
+                                   result.pathEfficiencyPercent()));
+        DiagnosticLogger.logBatch(trial.telemetryEvents);
+    }
+
+    private static String telemetryMillis(long millis) {
+        return millis < 0 ? "na" : millis + "ms";
     }
 
     private TargetPracticeStats activeStats() {
@@ -679,7 +850,10 @@ public final class TargetPracticeApplication {
         if (options.csvPath() != null)
             writeCsv(options.csvPath());
         printConsoleSummary();
-        repaint();
+        logDiagnosticSummary("complete");
+        RuntimeDiagnostics.setPracticeState(options.benchmark() ?
+                "benchmark-complete" : "practice-complete");
+        requestRepaint();
     }
 
     private void writeCsv(Path csvPath) {
@@ -715,10 +889,26 @@ public final class TargetPracticeApplication {
                                      mouseBenchmarkStats.skippedTrials() +
                                      mousemasterBenchmarkStats.skippedTrials() :
                                      stats.skippedTrials()));
+        if (currentTrial != null) {
+            long now = System.nanoTime();
+            currentTrial.addTelemetry(
+                    "PracticeTelemetry event=trial-aborted session=" +
+                    diagnosticSessionId + " trial=" + currentTrial.index +
+                    " method=" + diagnosticMethod() + " elapsed=" +
+                    currentTrial.elapsedMillis(now) + "ms" +
+                    " hintEntries=" + currentTrial.hintModeEntryCount +
+                    " hintKeys=" + currentTrial.hintKeyCount +
+                    " corrections=" + currentTrial.correctionCount +
+                    " invalid=" + currentTrial.invalidHintKeyCount +
+                    " missedSelections=" +
+                    currentTrial.missedHintSelectionCount);
+            DiagnosticLogger.logBatch(currentTrial.telemetryEvents);
+        }
         closed = true;
         if (options.csvPath() != null)
             writeCsv(options.csvPath());
         printConsoleSummary();
+        logDiagnosticSummary("exit");
         if (window != null) {
             window.hide();
             window.dispose();
@@ -726,6 +916,7 @@ public final class TargetPracticeApplication {
         }
         if (embeddedApplication == this)
             embeddedApplication = null;
+        RuntimeDiagnostics.setPracticeState("closed");
         DiagnosticLogger.log("TargetPractice exit complete exitProcessOnClose=" +
                              exitProcessOnClose);
         if (exitProcessOnClose) {
@@ -734,9 +925,47 @@ public final class TargetPracticeApplication {
         }
     }
 
-    private void repaint() {
+    private void logDiagnosticSummary(String reason) {
+        if (diagnosticSummaryLogged)
+            return;
+        diagnosticSummaryLogged = true;
+        if (options.benchmark()) {
+            DiagnosticLogger.log("PracticeTelemetry event=session-summary session=" +
+                                 diagnosticSessionId + " reason=" + reason +
+                                 " benchmark=true " +
+                                 diagnosticSummary("mouse", mouseBenchmarkStats.summary()) +
+                                 " " + diagnosticSummary("mousemaster",
+                                         mousemasterBenchmarkStats.summary()));
+        }
+        else {
+            DiagnosticLogger.log("PracticeTelemetry event=session-summary session=" +
+                                 diagnosticSessionId + " reason=" + reason +
+                                 " benchmark=false " +
+                                 diagnosticSummary("practice", stats.summary()));
+        }
+    }
+
+    private static String diagnosticSummary(String prefix, SessionSummary summary) {
+        if (summary.empty())
+            return prefix + "Completed=0 " + prefix + "Skipped=" +
+                   summary.skippedTrials();
+        return prefix + "Completed=" + summary.completedTrials() +
+               " " + prefix + "Skipped=" + summary.skippedTrials() +
+               " " + prefix + "Average=" +
+               String.format(Locale.ROOT, "%.1fms", summary.averageMillis()) +
+               " " + prefix + "Median=" +
+               String.format(Locale.ROOT, "%.1fms", summary.medianMillis()) +
+               " " + prefix + "P90=" +
+               String.format(Locale.ROOT, "%.1fms", summary.p90Millis()) +
+               " " + prefix + "Best=" + summary.bestMillis() + "ms" +
+               " " + prefix + "Worst=" + summary.worstMillis() + "ms";
+    }
+
+    private void requestRepaint() {
         if (window != null)
-            window.repaint();
+            // Queue and coalesce painting into QApplication.processEvents(), where
+            // the macOS autorelease-pool scope can release AppKit temporaries.
+            window.update();
     }
 
     private void printConsoleSummary() {
@@ -811,6 +1040,7 @@ public final class TargetPracticeApplication {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.practicePainted();
             QPainter painter = new QPainter(this);
             try {
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, true);
@@ -1092,6 +1322,11 @@ public final class TargetPracticeApplication {
         }
     }
 
+    private enum CompletionReason {
+        DWELL,
+        CLICK
+    }
+
     private static final class TrialTracker {
 
         private final int index;
@@ -1102,6 +1337,21 @@ public final class TargetPracticeApplication {
         private double pathLengthPixels;
         private int sampleCount;
         private long enteredTargetNanos = -1;
+        private long firstHintModeEnteredNanos = -1;
+        private long latestHintModeEnteredNanos = -1;
+        private long firstHintKeyNanos = -1;
+        private long lastHintKeyNanos = -1;
+        private long lastHintKeyIntervalMillis = -1;
+        private long hintSelectedNanos = -1;
+        private CursorPoint hintSelectedPointer;
+        private List<Key> selectedHintSequence = List.of();
+        private final List<String> telemetryEvents = new ArrayList<>();
+        private int hintModeEntryCount;
+        private int hintKeyCount;
+        private int shiftedHintKeyCount;
+        private int correctionCount;
+        private int invalidHintKeyCount;
+        private int missedHintSelectionCount;
 
         private TrialTracker(int index, TargetBox target, CursorPoint startPointer,
                              long startNanos) {
@@ -1113,6 +1363,106 @@ public final class TargetPracticeApplication {
                     startPointer;
             lastPointer = this.startPointer;
             this.startNanos = startNanos;
+        }
+
+        private long elapsedMillis(long now) {
+            return Math.max(0, (now - startNanos) / 1_000_000L);
+        }
+
+        private void addTelemetry(String event) {
+            telemetryEvents.add(event);
+        }
+
+        private double directDistanceToTargetCenter() {
+            return startPointer.distance(new CursorPoint(
+                    (int) Math.round(target.centerX()),
+                    (int) Math.round(target.centerY())));
+        }
+
+        private void recordModeChange(boolean previousHintMode,
+                                      boolean newHintMode, long now) {
+            if (newHintMode && !previousHintMode) {
+                hintModeEntryCount++;
+                latestHintModeEnteredNanos = now;
+                lastHintKeyNanos = -1;
+                lastHintKeyIntervalMillis = -1;
+                if (firstHintModeEnteredNanos == -1)
+                    firstHintModeEnteredNanos = now;
+            }
+        }
+
+        private void recordHintInput(HintInputEvent event) {
+            if (event.outcome() == HintInputEvent.Outcome.UNDO) {
+                lastHintKeyIntervalMillis = lastHintKeyNanos == -1 ? -1 :
+                        Math.max(0,
+                                (event.nanoTime() - lastHintKeyNanos) / 1_000_000L);
+                lastHintKeyNanos = event.nanoTime();
+                correctionCount++;
+                return;
+            }
+            hintKeyCount++;
+            if (firstHintKeyNanos == -1)
+                firstHintKeyNanos = event.nanoTime();
+            lastHintKeyIntervalMillis = lastHintKeyNanos == -1 ? -1 :
+                    Math.max(0, (event.nanoTime() - lastHintKeyNanos) / 1_000_000L);
+            lastHintKeyNanos = event.nanoTime();
+            if (event.resolvedKey() != null &&
+                event.resolvedKey().staticName() != null &&
+                event.resolvedKey().staticName().startsWith("hint-shifted-"))
+                shiftedHintKeyCount++;
+            if (event.outcome() == HintInputEvent.Outcome.INVALID ||
+                event.outcome() == HintInputEvent.Outcome.UNRESOLVED)
+                invalidHintKeyCount++;
+            if (event.outcome() == HintInputEvent.Outcome.SELECTED) {
+                hintSelectedNanos = event.nanoTime();
+                selectedHintSequence = event.sequenceAfter();
+            }
+        }
+
+        private void recordHintSelection(CursorPoint pointer, long now) {
+            hintSelectedPointer = pointer;
+            if (!target.contains(pointer.x(), pointer.y()))
+                missedHintSelectionCount++;
+            if (hintSelectedNanos == -1)
+                hintSelectedNanos = now;
+        }
+
+        private long sinceHintOpenMillis(long now) {
+            return latestHintModeEnteredNanos == -1 ? -1 :
+                    Math.max(0, (now - latestHintModeEnteredNanos) / 1_000_000L);
+        }
+
+        private long sincePreviousHintKeyMillis() {
+            return lastHintKeyIntervalMillis;
+        }
+
+        private long targetEntryMillis() {
+            return between(startNanos, enteredTargetNanos);
+        }
+
+        private long hintActivationMillis() {
+            return between(startNanos, firstHintModeEnteredNanos);
+        }
+
+        private long firstKeyAfterHintMillis() {
+            return between(firstHintModeEnteredNanos, firstHintKeyNanos);
+        }
+
+        private long hintEntryMillis() {
+            return between(firstHintKeyNanos, hintSelectedNanos);
+        }
+
+        private long selectionToTargetEntryMillis() {
+            return between(hintSelectedNanos, enteredTargetNanos);
+        }
+
+        private long selectionToCompletionMillis(long now) {
+            return between(hintSelectedNanos, now);
+        }
+
+        private static long between(long begin, long end) {
+            return begin == -1 || end == -1 ? -1 :
+                    Math.max(0, (end - begin) / 1_000_000L);
         }
 
         private void sample(CursorPoint pointer, long now) {

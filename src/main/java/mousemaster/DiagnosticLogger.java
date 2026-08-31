@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 public final class DiagnosticLogger {
 
@@ -23,6 +24,22 @@ public final class DiagnosticLogger {
         write(message, throwable);
     }
 
+    /** Writes a timestamped batch with one filesystem append. */
+    public static synchronized void logBatch(List<String> messages) {
+        if (messages.isEmpty())
+            return;
+        try {
+            StringBuilder builder = new StringBuilder();
+            for (String message : messages)
+                appendMessage(builder, message);
+            Files.writeString(PATH, builder.toString(), StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+        catch (Throwable ignored) {
+            // Diagnostics must never break Mousemaster.
+        }
+    }
+
     public static Path path() {
         return PATH.toAbsolutePath();
     }
@@ -30,10 +47,7 @@ public final class DiagnosticLogger {
     private static void write(String message, Throwable throwable) {
         try {
             StringBuilder builder = new StringBuilder();
-            builder.append(OffsetDateTime.now())
-                   .append(" [").append(Thread.currentThread().getName()).append("] ")
-                   .append(message)
-                   .append(System.lineSeparator());
+            appendMessage(builder, message);
             if (throwable != null) {
                 StringWriter stringWriter = new StringWriter();
                 throwable.printStackTrace(new PrintWriter(stringWriter));
@@ -44,5 +58,12 @@ public final class DiagnosticLogger {
         } catch (Throwable ignored) {
             // Diagnostics must never break Mousemaster.
         }
+    }
+
+    private static void appendMessage(StringBuilder builder, String message) {
+        builder.append(OffsetDateTime.now())
+               .append(" [").append(Thread.currentThread().getName()).append("] ")
+               .append(message)
+               .append(System.lineSeparator());
     }
 }

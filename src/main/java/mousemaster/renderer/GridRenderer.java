@@ -16,6 +16,7 @@ import io.qt.widgets.QWidget;
 import mousemaster.Grid;
 import mousemaster.Os;
 import mousemaster.Rectangle;
+import mousemaster.RuntimeDiagnostics;
 
 import java.time.Duration;
 
@@ -230,6 +231,7 @@ public final class GridRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.gridPainted();
             QPainter painter = new QPainter(this);
             // Clear only the repainted region (the grid always fits inside it), leaving
             // the rest of the surface untouched so the old grid persists until redrawn.

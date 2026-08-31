@@ -14,6 +14,7 @@ import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class HintManager implements ModeListener, MousePositionListener {
@@ -50,6 +51,7 @@ public class HintManager implements ModeListener, MousePositionListener {
 
     private boolean lastHintCommandSupercedesOtherCommands;
     private BiConsumer<Integer, Integer> hintSelectionListener = (x, y) -> {};
+    private Consumer<HintInputEvent> hintInputListener = event -> {};
 
     private record PendingUiHintQuery(
             Future<List<UiElement>> future,
@@ -99,6 +101,10 @@ public class HintManager implements ModeListener, MousePositionListener {
 
     public void setHintSelectionListener(BiConsumer<Integer, Integer> listener) {
         hintSelectionListener = listener;
+    }
+
+    public void setHintInputListener(Consumer<HintInputEvent> listener) {
+        hintInputListener = listener;
     }
 
     private static final int maxHintMeshVariantBranchCount = 12;
@@ -1289,9 +1295,10 @@ public class HintManager implements ModeListener, MousePositionListener {
         hintJustSelected = false;
         List<Key> selectedKeySequence = hintMesh.selectedKeySequence();
         if (!selectedKeySequence.isEmpty()) {
+            List<Key> newSelectedKeySequence = selectedKeySequence.subList(0,
+                    selectedKeySequence.size() - 1);
             hintMesh = hintMesh.builder()
-                               .selectedKeySequence(selectedKeySequence.subList(0,
-                                       selectedKeySequence.size() - 1))
+                               .selectedKeySequence(newSelectedKeySequence)
                                .build();
             HintMeshKey hintMeshKey =
                     new HintMeshKey(hintMeshConfiguration.type(),
@@ -1309,6 +1316,10 @@ public class HintManager implements ModeListener, MousePositionListener {
                 moveMouse(hintMeshCenter(hintMesh.hints(),
                         hintMesh.selectedKeySequence()));
             }
+            reportHintInput(new HintInputEvent(System.nanoTime(), currentMode.name(),
+                    Key.backspace, null, false, selectedKeySequence,
+                    newSelectedKeySequence, HintInputEvent.Outcome.UNDO,
+                    matchingHintCount(newSelectedKeySequence)));
             lastHintCommandSupercedesOtherCommands = true;
         }
     }
@@ -1318,6 +1329,7 @@ public class HintManager implements ModeListener, MousePositionListener {
     }
 
     public void selectHintKey(Key physicalKey, boolean shiftPressed) {
+        long inputNanos = System.nanoTime();
         if (pendingUiHintQuery != null) {
             lastHintCommandSupercedesOtherCommands = true;
             return;
@@ -1329,33 +1341,47 @@ public class HintManager implements ModeListener, MousePositionListener {
             return;
         HintMeshKeys hintMeshKeys = hintMeshConfiguration.keysByFilter()
                                                          .get(screenFilter);
+        List<Key> selectedKeySequence = hintMesh.selectedKeySequence();
         Key key = hintMeshKeys.resolveSelectionKey(physicalKey, shiftPressed);
-        if (key == null)
+        if (key == null) {
+            reportHintInput(new HintInputEvent(inputNanos, currentMode.name(),
+                    physicalKey, null, shiftPressed, selectedKeySequence,
+                    selectedKeySequence, HintInputEvent.Outcome.UNRESOLVED, 0));
             return;
+        }
         if (hintJustSelected)
             return;
         if (!selectionKeySubset.contains(key)) {
             return;
         }
-        List<Key> newSelectedKeySequence = new ArrayList<>(hintMesh.selectedKeySequence());
+        List<Key> newSelectedKeySequence = new ArrayList<>(selectedKeySequence);
         newSelectedKeySequence.add(key);
         Hint exactMatchHint = null;
-        boolean atLeastOneHintStartsWithNewSelectedHintKeySequence = false;
+        int matchingHintCount = 0;
         for (Hint hint : hintMesh.hints()) {
             if (!hint.startsWith(newSelectedKeySequence))
                 continue;
-            atLeastOneHintStartsWithNewSelectedHintKeySequence = true;
+            matchingHintCount++;
             if (hint.keySequence().size() == newSelectedKeySequence.size()) {
                 exactMatchHint = hint;
+                // Hint sequences are unique and an exact match commits immediately.
+                // Preserve the original fast path instead of scanning the rest of the mesh.
                 break;
             }
         }
-        if (!atLeastOneHintStartsWithNewSelectedHintKeySequence) {
+        if (matchingHintCount == 0) {
+            reportHintInput(new HintInputEvent(inputNanos, currentMode.name(),
+                    physicalKey, key, shiftPressed, selectedKeySequence,
+                    newSelectedKeySequence, HintInputEvent.Outcome.INVALID, 0));
             if (hintMeshConfiguration.eatUnusedSelectionKeys())
                 lastHintCommandSupercedesOtherCommands = true;
             return;
         }
         if (exactMatchHint != null) {
+            reportHintInput(new HintInputEvent(inputNanos, currentMode.name(),
+                    physicalKey, key, shiftPressed, selectedKeySequence,
+                    newSelectedKeySequence, HintInputEvent.Outcome.SELECTED,
+                    matchingHintCount));
             boolean hintIsInZoom = currentZoom.screenRectangle()
                                           .contains(exactMatchHint.centerX(),
                                                   exactMatchHint.centerY());
@@ -1382,6 +1408,10 @@ public class HintManager implements ModeListener, MousePositionListener {
             finalizeHintSelection(exactMatchHint, newSelectedKeySequence);
         }
         else {
+            reportHintInput(new HintInputEvent(inputNanos, currentMode.name(),
+                    physicalKey, key, shiftPressed, selectedKeySequence,
+                    newSelectedKeySequence, HintInputEvent.Outcome.PARTIAL,
+                    matchingHintCount));
             hintMesh =
                     hintMesh.builder().selectedKeySequence(newSelectedKeySequence).build();
             HintMeshKey hintMeshKey =
@@ -1398,6 +1428,24 @@ public class HintManager implements ModeListener, MousePositionListener {
                 moveMouse(hintMeshCenter(hintMesh.hints(), newSelectedKeySequence));
             }
             lastHintCommandSupercedesOtherCommands = true;
+        }
+    }
+
+    private int matchingHintCount(List<Key> selectedKeySequence) {
+        int count = 0;
+        for (Hint hint : hintMesh.hints())
+            if (hint.startsWith(selectedKeySequence))
+                count++;
+        return count;
+    }
+
+    private void reportHintInput(HintInputEvent event) {
+        try {
+            hintInputListener.accept(event);
+        }
+        catch (Throwable e) {
+            // Practice diagnostics must never interfere with hint selection.
+            logger.debug("Unable to report hint input", e);
         }
     }
 

@@ -7,6 +7,7 @@ import mousemaster.HintMeshConfiguration;
 import mousemaster.Indicator;
 import mousemaster.Point;
 import mousemaster.Rectangle;
+import mousemaster.RuntimeDiagnostics;
 import mousemaster.Zoom;
 import mousemaster.platform.Overlay;
 import mousemaster.qt.QtHintFont;
@@ -132,12 +133,14 @@ public class MacosOverlay implements Overlay {
         indicatorRenderer.setIndicator(indicator, fadeAnimationEnabled,
                 fadeAnimationDuration, allowFade, cursorRectangle(mousePosition),
                 MacosCursor.visualCenter(), MacosScreens.findActiveScreen(mousePosition), null);
+        RuntimeDiagnostics.setIndicatorVisible(true);
     }
 
     @Override
     public void hideIndicator(boolean allowFade) {
         if (indicatorRenderer != null)
             indicatorRenderer.hide(allowFade);
+        RuntimeDiagnostics.setIndicatorVisible(false);
     }
 
     public void mouseMoved(Point mousePosition) {
@@ -165,12 +168,14 @@ public class MacosOverlay implements Overlay {
         }
         gridRenderer.setGrid(grid, MacosScreens.virtualDesktopBounds(),
                 (int) Math.floor(grid.lineThickness()));
+        RuntimeDiagnostics.setGridVisible(true);
     }
 
     @Override
     public void hideGrid() {
         if (gridRenderer != null)
             gridRenderer.hide();
+        RuntimeDiagnostics.setGridVisible(false);
     }
 
     @Override
@@ -182,6 +187,7 @@ public class MacosOverlay implements Overlay {
     public void setHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch) {
         hintMeshRenderer.setHintMesh(hintMesh, zoom, hintMatch, true,
                 MacosScreens.screens());
+        RuntimeDiagnostics.setHintVisible(true);
     }
 
     /** The mesh was concealed while the zoom moved, so putting it back is not it appearing. */
@@ -189,11 +195,13 @@ public class MacosOverlay implements Overlay {
     public void restoreHintMesh(HintMesh hintMesh, Zoom zoom) {
         hintMeshRenderer.setHintMesh(hintMesh, zoom, false, false,
                 MacosScreens.screens());
+        RuntimeDiagnostics.setHintVisible(true);
     }
 
     @Override
     public void hideHintMesh() {
         hintMeshRenderer.hideHintMesh();
+        RuntimeDiagnostics.setHintVisible(false);
     }
 
     @Override
@@ -215,6 +223,7 @@ public class MacosOverlay implements Overlay {
             nextZoomFrameNanos = System.nanoTime();
         else if (zoomRenderer != null)
             zoomRenderer.hide();
+        RuntimeDiagnostics.setZoomVisible(currentZoom != null);
     }
 
     /**
@@ -228,6 +237,7 @@ public class MacosOverlay implements Overlay {
             zoomRenderer = new MacosZoomRenderer();
         long before = System.nanoTime();
         zoomRenderer.render(currentZoom);
+        RuntimeDiagnostics.zoomFrameRendered();
         long after = System.nanoTime();
         // Capturing over a busy compositor takes tens of milliseconds and holds up the
         // keyboard with it, so give the loop as long as the frame cost before asking again.

@@ -25,6 +25,10 @@ public interface Platform extends ModeListener {
     /** Platform-specific shortcut modifiers whose chords bypass Mousemaster. */
     default void setPassThroughShortcutModifiers(Set<Key> modifiers) {}
 
+    default ProcessMemorySnapshot processMemorySnapshot() {
+        return ProcessMemorySnapshot.unavailable();
+    }
+
     void update(double delta);
 
     void pumpEvents();

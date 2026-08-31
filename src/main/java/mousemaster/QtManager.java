@@ -1,8 +1,10 @@
 package mousemaster;
 
+import com.sun.jna.Pointer;
 import io.qt.core.QEvent;
 import io.qt.QtUtilities;
 import io.qt.widgets.QApplication;
+import mousemaster.platform.macos.ObjectiveC;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,6 +24,8 @@ public class QtManager {
 
     private static final Logger logger = LoggerFactory.getLogger(QtManager.class.getName());
     private static final Queue<Runnable> pendingActions = new ConcurrentLinkedQueue<>();
+    private static final NativeEventLoopScope NOOP_NATIVE_EVENT_LOOP_SCOPE =
+            new NativeEventLoopScope(null);
 
     private static final List<String> windowsResourcesPaths = List.of(
             "qt/bin/Qt6Core.dll",
@@ -125,7 +129,9 @@ public class QtManager {
     }
 
     public static void processEvents() {
+        RuntimeDiagnostics.qtEventPump();
         for (Runnable action; (action = pendingActions.poll()) != null;) {
+            RuntimeDiagnostics.qtAction();
             try {
                 action.run();
             } catch (Throwable e) {
@@ -136,6 +142,37 @@ public class QtManager {
         // disposeLater posts a deletion that only an exec() loop returning to itself carries
         // out, and this application never runs one: without this the widgets pile up.
         QApplication.sendPostedEvents(null, QEvent.Type.DeferredDispose);
+    }
+
+    /**
+     * Bounds native objects autoreleased by AppKit and Qt during one manually
+     * driven event-loop iteration. QApplication.exec() normally supplies this
+     * boundary on macOS, but Mousemaster drives Qt with processEvents() so it
+     * must provide the boundary itself.
+     */
+    public static NativeEventLoopScope nativeEventLoopScope() {
+        if (!Os.macos)
+            return NOOP_NATIVE_EVENT_LOOP_SCOPE;
+        return new NativeEventLoopScope(
+                ObjectiveC.INSTANCE.objc_autoreleasePoolPush());
+    }
+
+    public static final class NativeEventLoopScope implements AutoCloseable {
+
+        private Pointer autoreleasePool;
+
+        private NativeEventLoopScope(Pointer autoreleasePool) {
+            this.autoreleasePool = autoreleasePool;
+        }
+
+        @Override
+        public void close() {
+            if (autoreleasePool == null)
+                return;
+            Pointer pool = autoreleasePool;
+            autoreleasePool = null;
+            ObjectiveC.INSTANCE.objc_autoreleasePoolPop(pool);
+        }
     }
 
     private static File createExtractDirectory(String tempDirectory) throws IOException {

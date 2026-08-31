@@ -106,6 +106,7 @@ public class ModeController {
 
     public void switchMode(String newModeName) {
         keyboardState.pollHadUnhandledKeyPressInCurrentMode();
+        Mode oldMode = currentMode;
         Mode newMode;
         Mode previousMode = modeHistoryStack.peek();
         if (newModeName.equals(Mode.PREVIOUS_MODE_FROM_HISTORY_STACK_IDENTIFIER)) {
@@ -126,6 +127,13 @@ public class ModeController {
                  !modeHistoryStack.contains(currentMode))
             modeHistoryStack.push(currentMode);
         currentMode = newMode;
+        RuntimeDiagnostics.modeSwitched();
+        TargetPracticeApplication.modeChangedFromMousemaster(
+                oldMode == null ? "uninitialized" : oldMode.name(),
+                newMode.name(),
+                oldMode != null && oldMode.hintMesh().enabled(),
+                newMode.hintMesh().enabled(),
+                System.nanoTime());
         logger.debug("Switching to " + newMode.name());
         MDC.put("mode", newMode.name());
         comboWatcher.modeChanged(newMode);
@@ -135,6 +143,10 @@ public class ModeController {
         resetModeTimeoutTimer(mutatedMode);
         previousTimeoutEnabled = mutatedMode.timeout().enabled();
         previousHideCursorEnabled = mutatedMode.hideCursor().enabled();
+    }
+
+    public String currentModeName() {
+        return currentMode == null ? "uninitialized" : currentMode.name();
     }
 
     public boolean hasMode(String modeName) {

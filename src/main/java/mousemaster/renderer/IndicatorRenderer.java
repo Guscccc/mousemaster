@@ -1016,6 +1016,7 @@ public final class IndicatorRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.indicatorPainted();
             QPainter painter = new QPainter(this);
             if (cleared) {
                 // Paint fully transparent so DWM's cached surface is blank.
@@ -1131,6 +1132,7 @@ public final class IndicatorRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.indicatorPainted();
             if (labelText == null || labelFont == null || labelColor == null)
                 return;
             labelFont.setPointSize((int) Math.round(labelFontSize * labelFontScale));
@@ -1173,6 +1175,7 @@ public final class IndicatorRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.indicatorPainted();
             if (text == null || color == null)
                 return;
             QPainter painter = new QPainter(this);

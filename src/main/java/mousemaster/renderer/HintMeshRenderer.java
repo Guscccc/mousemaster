@@ -537,6 +537,7 @@ public final class HintMeshRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.hintPainted();
             long before = System.nanoTime();
             paint(event);
             transitionMetrics.painted(System.nanoTime() - before);
@@ -3289,6 +3290,7 @@ public final class HintMeshRenderer {
 
         @Override
         protected void paintEvent(QPaintEvent event) {
+            RuntimeDiagnostics.hintPainted();
             long before = System.nanoTime();
             paintLayer(event);
             long durationMillis = (System.nanoTime() - before) / 1000000;
