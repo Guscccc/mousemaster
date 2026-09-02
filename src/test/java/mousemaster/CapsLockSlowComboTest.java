@@ -18,6 +18,7 @@ class CapsLockSlowComboTest {
         KeyboardManager keyboard = keyboardManager();
 
         KeyboardManager.EatAndRegurgitates press = keyboard.keyEvent(press("capslock"));
+        assertTrue(keyboard.isPressed(Key.capslock));
         KeyboardManager.EatAndRegurgitates release = keyboard.keyEvent(release("capslock"));
 
         assertTrue(press.mustBeEaten());
@@ -26,6 +27,7 @@ class CapsLockSlowComboTest {
         assertFalse(release.mustBeEaten());
         assertEquals(List.of(new KeyboardManager.Regurgitate(Key.capslock, true)),
                 release.regurgitates());
+        assertFalse(keyboard.isPressed(Key.capslock));
     }
 
     @Test

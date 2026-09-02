@@ -1,6 +1,7 @@
 package mousemaster.platform.macos;
 
 import mousemaster.Clock;
+import mousemaster.DiagnosticLogger;
 import mousemaster.Key;
 import mousemaster.KeyEvent;
 import mousemaster.KeyEvent.PressKeyEvent;
@@ -130,8 +131,10 @@ public class MacosPlatform implements Platform {
                 RuntimeDiagnostics.inputEventDequeued();
             if (physical)
                 keyboard.physicalKeyEvent(queued.event());
-            if (physical && queued.eaten().isCancelled())
+            if (physical && queued.eaten().isCancelled()) {
+                reconcileTimedOutRelease(queued.event());
                 continue;
+            }
             if (physical && runtimeMacroManager != null &&
                 runtimeMacroManager.beforePhysicalKeyEvent(queued.event())) {
                 queued.eaten().complete(true);
@@ -145,6 +148,35 @@ public class MacosPlatform implements Platform {
         }
         keyboard.update(delta);
         overlay.update(delta);
+    }
+
+    /**
+     * A tap decision can time out while the main thread is temporarily busy. The original
+     * event has already been passed to macOS at that point, so a late press must be ignored.
+     * A late release is different: ignoring it would leave a previously accepted press held
+     * forever inside Mousemaster (for example Caps Lock's slow modifier). Apply only the
+     * internal release, without attempting to change the already completed tap decision.
+     */
+    private void reconcileTimedOutRelease(KeyEvent event) {
+        if (keyboardManager == null ||
+            !shouldReconcileTimedOutEvent(event,
+                    keyboardManager.isPressed(event.key())))
+            return;
+        String message = "Reconciling timed-out physical release " + event +
+                         " so it is not left pressed inside Mousemaster";
+        logger.warn(message);
+        DiagnosticLogger.log("INPUT_RELEASE_RECONCILED event=" + event +
+                             " reason=decision-timeout");
+        boolean consumedByMacro = runtimeMacroManager != null &&
+                                  runtimeMacroManager.beforePhysicalKeyEvent(event);
+        keyEvent(event);
+        if (!consumedByMacro && runtimeMacroManager != null)
+            runtimeMacroManager.physicalKeyEvent(event);
+    }
+
+    static boolean shouldReconcileTimedOutEvent(KeyEvent event,
+                                                boolean internallyPressed) {
+        return event.isRelease() && internallyPressed;
     }
 
     private boolean keyEvent(KeyEvent keyEvent) {

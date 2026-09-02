@@ -89,6 +89,10 @@ public class KeyboardManager {
         return !currentlyPressedKeys.isEmpty();
     }
 
+    public boolean isPressed(Key key) {
+        return currentlyPressedKeys.containsKey(key);
+    }
+
     public boolean isPressedUnhandledKey(Key key) {
         PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
         return processingSet != null && !processingSet.handled();
