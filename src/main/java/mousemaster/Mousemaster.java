@@ -198,24 +198,28 @@ public class Mousemaster {
     }
 
     private void updateConfiguration() {
-        WatchKey key = watchService.poll();
-        if (key == null)
-            return;
-        for (WatchEvent<?> event : key.pollEvents()) {
-            WatchEvent.Kind<?> kind = event.kind();
-            Path path = (Path) event.context();
-            Path changedPath = ((Path) key.watchable()).resolve(path)
-                    .toAbsolutePath().normalize();
-            if (!watchedConfigurationPaths.contains(changedPath))
-                continue;
-            if (kind.equals(StandardWatchEventKinds.ENTRY_DELETE))
-                logger.info("Configuration file " + configurationPath + " was deleted");
-            else {
-                logger.info("Configuration file " + configurationPath + " has changed");
-                tryLoadConfiguration(true);
+        boolean changed = false;
+        boolean deleted = false;
+        for (WatchKey key; (key = watchService.poll()) != null; ) {
+            for (WatchEvent<?> event : key.pollEvents()) {
+                Path path = (Path) event.context();
+                Path changedPath = ((Path) key.watchable()).resolve(path)
+                        .toAbsolutePath().normalize();
+                if (!watchedConfigurationPaths.contains(changedPath))
+                    continue;
+                if (event.kind().equals(StandardWatchEventKinds.ENTRY_DELETE))
+                    deleted = true;
+                else
+                    changed = true;
             }
+            key.reset();
         }
-        key.reset();
+        if (changed) {
+            logger.info("Configuration file " + configurationPath + " has changed");
+            tryLoadConfiguration(true);
+        }
+        else if (deleted)
+            logger.info("Configuration file " + configurationPath + " was deleted");
     }
 
     private void tryLoadConfiguration(boolean reReadFile) {
@@ -266,7 +270,10 @@ public class Mousemaster {
         logger.info((reload ? "Reloaded" : "Loaded") + " configuration " +
                     (readFile ? "file " + configurationPath + " " : "") +
                     "with active keyboard layout " + activeKeyboardLayout);
-        platform.runInputStateUpdate(this::applyConfiguration);
+        if (reload)
+            platform.deferInputStateUpdate(this::applyConfiguration);
+        else
+            platform.runInputStateUpdate(this::applyConfiguration);
     }
 
     private void applyConfiguration() {
@@ -277,7 +284,8 @@ public class Mousemaster {
         HintManager hintManager =
                 new HintManager(configuration.positionHistoryConfigurationByName(),
                         screenManager, mouseManager, platform.overlay(),
-                        platform.uiAutomation(), platform.activeAppFinder());
+                        platform.uiAutomation(), platform.activeAppFinder(),
+                        configurationPath);
         hintManager.setHintSelectionListener((x, y) -> {
             runtimeMacroManager.hintSelected(x, y);
             TargetPracticeApplication.hintSelectedFromMousemaster(x, y);
@@ -342,8 +350,11 @@ public class Mousemaster {
                 zoomManager,
                 List.of(mouseManager, gridManager, hintManager, screenManager,
                         zoomManager), activeKeyboardLayout, configuration.inputCapture());
-        if (preWarmHints)
+        if (preWarmHints) {
+            logger.info("Pre-warming hint overlays");
             hintManager.preWarmHintMeshes(configuration.modeMap());
+        }
+        logger.info("Mousemaster is ready");
     }
 
 }

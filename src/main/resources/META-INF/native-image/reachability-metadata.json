@@ -7016,6 +7016,7 @@
             "boolean",
             "boolean",
             "java.lang.String",
+            "java.lang.String",
             "mousemaster.ComboMap",
             "mousemaster.Mouse",
             "mousemaster.Wheel",
@@ -7060,6 +7061,10 @@
         },
         {
           "name": "hideCursor",
+          "parameterTypes": []
+        },
+        {
+          "name": "hintAdjustmentTargetMode",
           "parameterTypes": []
         },
         {

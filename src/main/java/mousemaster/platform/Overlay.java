@@ -45,6 +45,8 @@ public interface Overlay {
 
     void restoreHintMesh(HintMesh hintMesh, Zoom zoom);
 
+    void previewHintMesh(HintMesh hintMesh, Zoom zoom);
+
     void hideHintMesh();
 
     boolean hintTransitionAnimating();

@@ -2,6 +2,12 @@ package mousemaster;
 
 public sealed interface Command {
 
+    enum HintAdjustmentProperty {
+        FONT_SIZE,
+        FONT_WEIGHT,
+        OUTLINE_THICKNESS
+    }
+
     record SwitchMode(String modeName) implements Command {}
 
     record StartMoveUp() implements Command {}
@@ -66,6 +72,15 @@ public sealed interface Command {
             this(false);
         }
     }
+
+    record StartHintAdjustment() implements Command {}
+
+    record AdjustHintAppearance(HintAdjustmentProperty property,
+                                int direction) implements Command {}
+
+    record LockHintAdjustment() implements Command {}
+
+    record CancelHintAdjustment() implements Command {}
 
     record MacroCommand(Macro macro, AliasResolution aliasResolution) implements Command {
         @Override

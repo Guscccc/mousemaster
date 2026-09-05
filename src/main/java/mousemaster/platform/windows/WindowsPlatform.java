@@ -37,6 +37,10 @@ public class WindowsPlatform implements Platform {
     private static final int MWMO_INPUTAVAILABLE = 0x0004;
     private static final int WAIT_TIMEOUT = 0x00000102;
     private static final int WM_RUN_INPUT_STATE_UPDATE = 0x8000 + 0x4D;
+    private static final int MAX_INPUT_STATE_UPDATES_PER_WAKE = 8;
+    private static final long INPUT_STATE_UPDATE_WAIT_MILLIS = 50L;
+    private static final long INPUT_STATE_DELAY_LOG_INTERVAL_NANOS =
+            Duration.ofSeconds(30).toNanos();
     private static final long NO_MOUSE_POSITION = Long.MIN_VALUE;
     private static final long SLOW_KEYBOARD_HOOK_NANOS = 50_000_000L;
     private static final long INJECTED_UNHANDLED_KEY_TIMEOUT_NANOS = 2_000_000_000L;
@@ -75,6 +79,7 @@ public class WindowsPlatform implements Platform {
             new ConcurrentLinkedQueue<>();
     private final AtomicLong latestMousePosition = new AtomicLong(NO_MOUSE_POSITION);
     private final AtomicLong pendingSlowKeyboardHookNanos = new AtomicLong();
+    private final AtomicLong nextInputStateDelayLogNanos = new AtomicLong();
     private WinDef.POINT lastMousePosition;
     /**
      * Keep a reference of the Windows callback.
@@ -160,32 +165,89 @@ public class WindowsPlatform implements Platform {
             runInputStateUpdateDirect(update);
             return null;
         });
+        postInputStateUpdate(task);
+        awaitInputStateUpdate(task);
+    }
+
+    @Override
+    public void deferInputStateUpdate(Runnable update) {
+        if (keyboardHookThread == null ||
+            Thread.currentThread().equals(keyboardHookThread)) {
+            runInputStateUpdateDirect(update);
+            return;
+        }
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            try {
+                runInputStateUpdateDirect(update);
+            }
+            catch (Throwable error) {
+                logger.error("Deferred input state update failed", error);
+            }
+            return null;
+        });
+        postInputStateUpdate(task);
+    }
+
+    private void postInputStateUpdate(FutureTask<Void> task) {
         inputStateUpdates.add(task);
-        if (ExtendedUser32.INSTANCE.PostThreadMessage(keyboardHookThreadId,
-                WM_RUN_INPUT_STATE_UPDATE, new WinDef.WPARAM(),
-                new WinDef.LPARAM()) == 0) {
+        if (!wakeInputStateThread()) {
             inputStateUpdates.remove(task);
             throw new IllegalStateException("Unable to post input state update " +
                                             Native.getLastError());
         }
-        try {
-            task.get();
+    }
+
+    private boolean wakeInputStateThread() {
+        return ExtendedUser32.INSTANCE.PostThreadMessage(keyboardHookThreadId,
+                WM_RUN_INPUT_STATE_UPDATE, new WinDef.WPARAM(),
+                new WinDef.LPARAM()) != 0;
+    }
+
+    private void awaitInputStateUpdate(FutureTask<Void> task) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                task.get(INPUT_STATE_UPDATE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+                return;
+            }
+            catch (TimeoutException e) {
+                if (attempt == 0) {
+                    wakeInputStateThread();
+                    continue;
+                }
+                task.cancel(false);
+                inputStateUpdates.remove(task);
+                logDelayedInputStateUpdate();
+                return;
+            }
+            catch (CancellationException e) {
+                if (!shutdown)
+                    throw new IllegalStateException("Input state update was cancelled", e);
+                return;
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting for input state update", e);
+            }
+            catch (ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException runtimeException)
+                    throw runtimeException;
+                if (e.getCause() instanceof Error error)
+                    throw error;
+                throw new IllegalStateException("Input state update failed", e.getCause());
+            }
         }
-        catch (CancellationException e) {
-            if (!shutdown)
-                throw new IllegalStateException("Input state update was cancelled", e);
-        }
-        catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted waiting for input state update", e);
-        }
-        catch (ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException runtimeException)
-                throw runtimeException;
-            if (e.getCause() instanceof Error error)
-                throw error;
-            throw new IllegalStateException("Input state update failed", e.getCause());
-        }
+    }
+
+    private void logDelayedInputStateUpdate() {
+        long now = System.nanoTime();
+        long nextLog = nextInputStateDelayLogNanos.get();
+        if (now < nextLog ||
+            !nextInputStateDelayLogNanos.compareAndSet(nextLog,
+                    now + INPUT_STATE_DELAY_LOG_INTERVAL_NANOS))
+            return;
+        logger.warn("Input state update was delayed for " +
+                    (2 * INPUT_STATE_UPDATE_WAIT_MILLIS) +
+                    "ms; dropped it to keep the main loop responsive");
     }
 
     private void runInputStateUpdateDirect(Runnable update) {
@@ -364,11 +426,16 @@ public class WindowsPlatform implements Platform {
             WinUser.MSG hookMessage = new WinUser.MSG();
             while (User32.INSTANCE.GetMessage(hookMessage, null, 0, 0) > 0) {
                 if (hookMessage.message == WM_RUN_INPUT_STATE_UPDATE) {
-                    // Each task owns one posted message. Return to GetMessage after
-                    // each task so Windows can dispatch sent low-level hook calls.
-                    FutureTask<Void> task = inputStateUpdates.poll();
-                    if (task != null)
+                    // Usually there is one task per message. A bounded drain also
+                    // recovers a task if Windows failed to wake us for an earlier post.
+                    for (int taskCount = 0;
+                         taskCount < MAX_INPUT_STATE_UPDATES_PER_WAKE;
+                         taskCount++) {
+                        FutureTask<Void> task = inputStateUpdates.poll();
+                        if (task == null)
+                            break;
                         task.run();
+                    }
                     continue;
                 }
                 User32.INSTANCE.TranslateMessage(hookMessage);

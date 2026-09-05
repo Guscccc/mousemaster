@@ -33,6 +33,7 @@ public class WindowsOverlay implements Overlay {
     private WinDef.HWND gridHwnd;
     /** Owns no QWidget, so it can be created eagerly (no QtJambi native-load ordering). */
     private final HintMeshRenderer hintMeshRenderer;
+    private final LatestTaskRunner<HintMeshRestore> hintMeshRestores;
     private WinDef.HWND zoomHwnd;
     private WinUser.WindowProc zoomWindowProc;
     private WindowsZoomRenderer zoomRenderer;
@@ -48,6 +49,9 @@ public class WindowsOverlay implements Overlay {
         this.onUiThread = onUiThread;
         hintMeshRenderer = new HintMeshRenderer(this::createStyledHintMeshWindow,
                 this::hintMeshEndAnimationEndedCallback);
+        hintMeshRestores = new LatestTaskRunner<>(QtManager::runLater,
+                request -> showHintMesh(request.hintMesh(), request.zoom(), false,
+                        false, request.cache()));
     }
 
     private boolean deferToUiThread(Runnable action) {
@@ -542,25 +546,43 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void setHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch) {
+        hintMeshRestores.cancel();
         if (deferToUiThread(() -> setHintMesh(hintMesh, zoom, hintMatch)))
             return;
-        showHintMesh(hintMesh, zoom, hintMatch, true);
+        showHintMesh(hintMesh, zoom, hintMatch, true, true);
     }
 
     /** The mesh was concealed while the zoom moved, so putting it back is not it appearing. */
     @Override
     public void restoreHintMesh(HintMesh hintMesh, Zoom zoom) {
-        if (deferToUiThread(() -> restoreHintMesh(hintMesh, zoom)))
+        if (!onUiThread.getAsBoolean()) {
+            hintMeshRestores.submit(new HintMeshRestore(hintMesh, zoom, true));
             return;
-        showHintMesh(hintMesh, zoom, false, false);
+        }
+        hintMeshRestores.cancel();
+        showHintMesh(hintMesh, zoom, false, false, true);
+    }
+
+    @Override
+    public void previewHintMesh(HintMesh hintMesh, Zoom zoom) {
+        if (!onUiThread.getAsBoolean()) {
+            hintMeshRestores.submit(new HintMeshRestore(hintMesh, zoom, false));
+            return;
+        }
+        hintMeshRestores.cancel();
+        showHintMesh(hintMesh, zoom, false, false, false);
     }
 
     private void showHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch,
-                              boolean allowFade) {
+                              boolean allowFade, boolean cache) {
         int windowsBefore = hintMeshRenderer.windows().size();
         boolean wasShowing = hintMeshRenderer.showing();
-        hintMeshRenderer.setHintMesh(hintMesh, zoom, hintMatch, allowFade,
-                WindowsScreen.findScreens());
+        if (cache)
+            hintMeshRenderer.setHintMesh(hintMesh, zoom, hintMatch, allowFade,
+                    WindowsScreen.findScreens());
+        else
+            hintMeshRenderer.previewHintMesh(hintMesh, zoom,
+                    WindowsScreen.findScreens());
         if (!wasShowing)
             setTopmost();
         if (hintMeshRenderer.windows().size() > windowsBefore)
@@ -577,6 +599,7 @@ public class WindowsOverlay implements Overlay {
 
     @Override
     public void hideHintMesh() {
+        hintMeshRestores.cancel();
         if (deferToUiThread(this::hideHintMesh))
             return;
         hintMeshRenderer.hideHintMesh();
@@ -585,6 +608,9 @@ public class WindowsOverlay implements Overlay {
     @Override
     public boolean hintTransitionAnimating() {
         return hintMeshRenderer.transitionAnimating();
+    }
+
+    private record HintMeshRestore(HintMesh hintMesh, Zoom zoom, boolean cache) {
     }
 
     void mouseMoved(WinDef.POINT mousePosition) {

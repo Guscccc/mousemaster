@@ -47,6 +47,7 @@ public class ConfigurationParser {
         AtomicReference<Boolean> pushModeToHistoryStack = new AtomicReference<>(false);
         AtomicReference<Boolean> stopCommandsFromPreviousMode = new AtomicReference<>(false);
         AtomicReference<String> modeAfterPressingUnhandledKeysOnly = new AtomicReference<>();
+        AtomicReference<String> hintAdjustmentTargetMode = new AtomicReference<>();
         MouseBuilder mouse = new MouseBuilder();
         mouse.velocity().initialVelocity(1000)
                         .maxVelocity(2200)
@@ -277,6 +278,7 @@ public class ConfigurationParser {
                 new Property<>("stop-commands-from-previous-mode", stopCommandsFromPreviousMode),
                 new Property<>("push-mode-to-history-stack", pushModeToHistoryStack),
                 new Property<>("mode-after-unhandled-key-press", modeAfterPressingUnhandledKeysOnly),
+                new Property<>("hint-adjustment-target-mode", hintAdjustmentTargetMode),
                 new Property<>("mouse", mouse),
                 new Property<>("wheel", wheel), 
                 new Property<>("grid", grid), 
@@ -305,6 +307,15 @@ public class ConfigurationParser {
                 new Property<>("cycle-previous", Map.of()),
                 new Property<>("target-practice", Map.of()),
                 new Property<>("target-benchmark", Map.of()),
+                new Property<>("start-hint-adjustment", Map.of()),
+                new Property<>("increase-hint-font-size", Map.of()),
+                new Property<>("decrease-hint-font-size", Map.of()),
+                new Property<>("increase-hint-font-weight", Map.of()),
+                new Property<>("decrease-hint-font-weight", Map.of()),
+                new Property<>("increase-hint-outline-thickness", Map.of()),
+                new Property<>("decrease-hint-outline-thickness", Map.of()),
+                new Property<>("lock-hint-adjustment", Map.of()),
+                new Property<>("cancel-hint-adjustment", Map.of()),
                 new Property<>("break-combo-preparation", Map.of()),
                 new Property<>("break-macro", Map.of()),
                 new Property<>("toggle-macro-recording", Map.of()),
@@ -565,6 +576,7 @@ public class ConfigurationParser {
                     mode.stopCommandsFromPreviousMode,
                     mode.pushModeToHistoryStack,
                     mode.modeAfterUnhandledKeyPress,
+                    mode.hintAdjustmentTargetMode,
                     mode.mouse, mode.wheel,
                     mode.grid, mode.hintMesh, mode.timeout, mode.indicator,
                     mode.hideCursor, mode.zoom)) {
@@ -600,6 +612,8 @@ public class ConfigurationParser {
                 referencedModes.add(Mode.TARGET_PRACTICE_MODE_NAME);
             if (mode.modeAfterUnhandledKeyPress.builder.get() != null)
                 referencedModes.add(mode.modeAfterUnhandledKeyPress.builder.get());
+            if (mode.hintAdjustmentTargetMode.builder.get() != null)
+                referencedModes.add(mode.hintAdjustmentTargetMode.builder.get());
             if (mode.hintMesh.builder.modeAfterSelection() != null)
                 referencedModes.add(mode.hintMesh.builder.modeAfterSelection());
             if (mode.timeout.builder.modeName() != null)
@@ -968,6 +982,13 @@ public class ConfigurationParser {
                                 }
                             },
                             childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "hint-adjustment-target-mode" ->
+                    mode.hintAdjustmentTargetMode.parseReferenceOr(propertyKey,
+                            propertyValue, builder -> {
+                                modeReferences.add(checkModeReference(propertyValue));
+                                builder.set(propertyValue);
+                            }, childPropertiesByParentProperty,
+                            nonRootPropertyKeys);
             case "mouse" -> {
                 if (keyMatcher.group(group3) == null)
                     mode.mouse.parsePropertyReference(propertyKey, propertyValue,
@@ -1601,6 +1622,57 @@ public class ConfigurationParser {
             case "target-benchmark" -> mode.comboMap.targetBenchmark.parseReferenceOr(propertyKey, propertyValue,
                     commandsByCombo -> setCommand(mode.comboMap.targetBenchmark.builder, propertyValue,
                             new LaunchTargetPractice(true), propertyKey, defaultComboMoveDuration,
+                            keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "start-hint-adjustment" -> mode.comboMap.startHintAdjustment.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.startHintAdjustment.builder, propertyValue,
+                            new StartHintAdjustment(), propertyKey, defaultComboMoveDuration,
+                            keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "increase-hint-font-size" -> mode.comboMap.increaseHintFontSize.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.increaseHintFontSize.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.FONT_SIZE, 1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "decrease-hint-font-size" -> mode.comboMap.decreaseHintFontSize.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.decreaseHintFontSize.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.FONT_SIZE, -1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "increase-hint-font-weight" -> mode.comboMap.increaseHintFontWeight.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.increaseHintFontWeight.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.FONT_WEIGHT, 1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "decrease-hint-font-weight" -> mode.comboMap.decreaseHintFontWeight.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.decreaseHintFontWeight.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.FONT_WEIGHT, -1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "increase-hint-outline-thickness" -> mode.comboMap.increaseHintOutlineThickness.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.increaseHintOutlineThickness.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.OUTLINE_THICKNESS, 1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "decrease-hint-outline-thickness" -> mode.comboMap.decreaseHintOutlineThickness.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.decreaseHintOutlineThickness.builder, propertyValue,
+                            new AdjustHintAppearance(Command.HintAdjustmentProperty.OUTLINE_THICKNESS, -1),
+                            propertyKey, defaultComboMoveDuration, keyAliases, appAliases,
+                            keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "lock-hint-adjustment" -> mode.comboMap.lockHintAdjustment.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.lockHintAdjustment.builder, propertyValue,
+                            new LockHintAdjustment(), propertyKey, defaultComboMoveDuration,
+                            keyAliases, appAliases, keyResolver, allVariableNames),
+                    childPropertiesByParentProperty, nonRootPropertyKeys);
+            case "cancel-hint-adjustment" -> mode.comboMap.cancelHintAdjustment.parseReferenceOr(propertyKey, propertyValue,
+                    commandsByCombo -> setCommand(mode.comboMap.cancelHintAdjustment.builder, propertyValue,
+                            new CancelHintAdjustment(), propertyKey, defaultComboMoveDuration,
                             keyAliases, appAliases, keyResolver, allVariableNames),
                     childPropertiesByParentProperty, nonRootPropertyKeys);
             case "break-combo-preparation" -> mode.comboMap.breakComboPreparation.parseReferenceOr(propertyKey, propertyValue,
@@ -3216,6 +3288,7 @@ public class ConfigurationParser {
         Property<AtomicReference<Boolean>> stopCommandsFromPreviousMode;
         Property<AtomicReference<Boolean>> pushModeToHistoryStack;
         Property<AtomicReference<String>> modeAfterUnhandledKeyPress;
+        Property<AtomicReference<String>> hintAdjustmentTargetMode;
         ComboMapConfigurationBuilder comboMap;
         Property<MouseBuilder> mouse;
         Property<WheelBuilder> wheel;
@@ -3249,6 +3322,15 @@ public class ConfigurationParser {
                 }
             };
             modeAfterUnhandledKeyPress = new Property<>("mode-after-unhandled-key-press", modeName,
+                    propertyByKey, new AtomicReference<>()) {
+                @Override
+                void extend(Object parent_) {
+                    AtomicReference<String> parent = (AtomicReference<String>) parent_;
+                    if (builder.get() == null)
+                        builder.set(parent.get());
+                }
+            };
+            hintAdjustmentTargetMode = new Property<>("hint-adjustment-target-mode", modeName,
                     propertyByKey, new AtomicReference<>()) {
                 @Override
                 void extend(Object parent_) {
@@ -3387,6 +3469,7 @@ public class ConfigurationParser {
             return new Mode(modeName, stopCommandsFromPreviousMode.builder.get(),
                     pushModeToHistoryStack.builder.get(),
                     modeAfterUnhandledKeyPress.builder.get(),
+                    hintAdjustmentTargetMode.builder.get(),
                     comboMap.build(),
                     mouse.builder.build(), wheel.builder.build(), grid.builder.build(),
                     hintMesh.builder.build(), timeout.builder.build(),
@@ -3868,6 +3951,15 @@ public class ConfigurationParser {
         Property<Map<Combo, List<Command>>> cyclePreviousPosition;
         Property<Map<Combo, List<Command>>> targetPractice;
         Property<Map<Combo, List<Command>>> targetBenchmark;
+        Property<Map<Combo, List<Command>>> startHintAdjustment;
+        Property<Map<Combo, List<Command>>> increaseHintFontSize;
+        Property<Map<Combo, List<Command>>> decreaseHintFontSize;
+        Property<Map<Combo, List<Command>>> increaseHintFontWeight;
+        Property<Map<Combo, List<Command>>> decreaseHintFontWeight;
+        Property<Map<Combo, List<Command>>> increaseHintOutlineThickness;
+        Property<Map<Combo, List<Command>>> decreaseHintOutlineThickness;
+        Property<Map<Combo, List<Command>>> lockHintAdjustment;
+        Property<Map<Combo, List<Command>>> cancelHintAdjustment;
         Property<Map<Combo, List<Command>>> breakComboPreparation;
         Property<Map<Combo, List<Command>>> breakMacro;
         Property<Map<Combo, List<Command>>> toggleMacroRecording;
@@ -3907,6 +3999,15 @@ public class ConfigurationParser {
             cyclePreviousPosition = new ComboMapProperty("cycle-previous", modeName, propertyByKey);
             targetPractice = new ComboMapProperty("target-practice", modeName, propertyByKey);
             targetBenchmark = new ComboMapProperty("target-benchmark", modeName, propertyByKey);
+            startHintAdjustment = new ComboMapProperty("start-hint-adjustment", modeName, propertyByKey);
+            increaseHintFontSize = new ComboMapProperty("increase-hint-font-size", modeName, propertyByKey);
+            decreaseHintFontSize = new ComboMapProperty("decrease-hint-font-size", modeName, propertyByKey);
+            increaseHintFontWeight = new ComboMapProperty("increase-hint-font-weight", modeName, propertyByKey);
+            decreaseHintFontWeight = new ComboMapProperty("decrease-hint-font-weight", modeName, propertyByKey);
+            increaseHintOutlineThickness = new ComboMapProperty("increase-hint-outline-thickness", modeName, propertyByKey);
+            decreaseHintOutlineThickness = new ComboMapProperty("decrease-hint-outline-thickness", modeName, propertyByKey);
+            lockHintAdjustment = new ComboMapProperty("lock-hint-adjustment", modeName, propertyByKey);
+            cancelHintAdjustment = new ComboMapProperty("cancel-hint-adjustment", modeName, propertyByKey);
             breakComboPreparation = new ComboMapProperty("break-combo-preparation", modeName, propertyByKey);
             breakMacro = new ComboMapProperty("break-macro", modeName, propertyByKey);
             toggleMacroRecording = new ComboMapProperty("toggle-macro-recording", modeName, propertyByKey);
@@ -3983,6 +4084,15 @@ public class ConfigurationParser {
                 add(commandsByCombo, hintSelectCombos.stream().collect(Collectors.toMap(Function.identity(), combo -> List.of(new SelectHintKey(false)))));
             if (hintUnselectCombos != null)
                 add(commandsByCombo, hintUnselectCombos.stream().collect(Collectors.toMap(Function.identity(), combo -> List.of(new UnselectHintKey()))));
+            add(commandsByCombo, startHintAdjustment.builder);
+            add(commandsByCombo, increaseHintFontSize.builder);
+            add(commandsByCombo, decreaseHintFontSize.builder);
+            add(commandsByCombo, increaseHintFontWeight.builder);
+            add(commandsByCombo, decreaseHintFontWeight.builder);
+            add(commandsByCombo, increaseHintOutlineThickness.builder);
+            add(commandsByCombo, decreaseHintOutlineThickness.builder);
+            add(commandsByCombo, lockHintAdjustment.builder);
+            add(commandsByCombo, cancelHintAdjustment.builder);
             add(commandsByCombo, to.builder);
             add(commandsByCombo, startMove.builder);
             add(commandsByCombo, stopMove.builder);

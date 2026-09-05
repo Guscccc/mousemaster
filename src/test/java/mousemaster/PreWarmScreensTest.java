@@ -41,6 +41,10 @@ class PreWarmScreensTest {
         }
         Configuration configuration = ConfigurationParser.parse(properties,
                 KeyboardLayout.keyboardLayout("00000409", null));
+        return preWarm(configuration, screens);
+    }
+
+    private List<HintMesh> preWarm(Configuration configuration, Screen... screens) {
         Set<Screen> screenSet = new LinkedHashSet<>(List.of(screens));
         ScreenManager screenManager = new ScreenManager((Screens) () -> screenSet);
         List<HintMesh> preWarmed = new ArrayList<>();
@@ -55,6 +59,51 @@ class PreWarmScreensTest {
                 new HintManager(Map.of(), screenManager, null, overlay, null, null);
         hintManager.preWarmHintMeshes(configuration.modeMap());
         return preWarmed;
+    }
+
+    @Test
+    void adjustmentSetupMeshIsNotPreWarmedAtStartup() {
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                "idle-mode.to.hint-adjust-mode=+f10",
+                "hint-adjust-mode.hint-adjustment-target-mode=idle-mode",
+                "hint-adjust-mode.hint.type=grid"
+        ), KeyboardLayout.keyboardLayout("00000409", null));
+
+        assertTrue(preWarm(configuration, SCREEN_A).isEmpty());
+    }
+
+    @Test
+    void adjustmentSetupUsesNonCachingPreviewWithoutBulkPrewarming() {
+        Configuration configuration = ConfigurationParser.parse(List.of(
+                "idle-mode.to.hint-adjust-mode=+f10",
+                "hint-adjust-mode.hint-adjustment-target-mode=idle-mode",
+                "hint-adjust-mode.hint.type=grid",
+                "hint-adjust-mode.hint.grid-area=active-screen",
+                "hint-adjust-mode.hint.grid-cell-width=100",
+                "hint-adjust-mode.hint.grid-cell-height=100",
+                "hint-adjust-mode.hint.layout-row-count=1",
+                "hint-adjust-mode.hint.layout-column-count=1",
+                "hint-adjust-mode.hint.selection-keys=a b"
+        ), KeyboardLayout.keyboardLayout("00000409", null));
+        List<String> renderCalls = new ArrayList<>();
+        Overlay overlay = (Overlay) Proxy.newProxyInstance(
+                Overlay.class.getClassLoader(), new Class<?>[] {Overlay.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("preWarmHintMesh") ||
+                        method.getName().equals("setHintMesh") ||
+                        method.getName().equals("previewHintMesh"))
+                        renderCalls.add(method.getName());
+                    return null;
+                });
+        ScreenManager screenManager = new ScreenManager(
+                (Screens) () -> Set.of(new Screen(
+                        new Rectangle(0, 0, 2560, 1600), 144, 1.5)));
+        HintManager hintManager = new HintManager(Map.of(), screenManager,
+                null, overlay, null, null);
+
+        hintManager.modeChanged(configuration.modeMap().get("hint-adjust-mode"));
+
+        assertEquals(List.of("previewHintMesh"), renderCalls);
     }
 
     @Test

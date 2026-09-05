@@ -803,6 +803,55 @@ hint-mode.hint.background-opacity=0
     - `transition-animation-enabled` / `transition-animation-duration-millis`: animates hint boxes sliding to their new positions when the hint set changes (e.g. after typing a key in a multi-level hint mode). Default enabled, 100ms.
     - `fade-animation-enabled` / `fade-animation-duration-millis`: fades hints in when they first appear and out when they disappear. Default enabled, 100ms. Suppressed when the surrounding mode change also changes zoom.
 
+### Adjusting hint fonts interactively
+
+Hint size, font weight, and outline thickness can be previewed independently in a
+dedicated setup mode. `hint-adjustment-target-mode` starts adjustment automatically
+after the setup mode's complete hint mesh has been built, and identifies the mode whose
+properties will be saved:
+
+```properties
+key-alias.hintappearancesetup.us-qwerty=f10
+normal-mode.to.hint-adjust-mode=+hintappearancesetup
+
+hint-adjust-mode.hint=hint1-mode.hint
+hint-adjust-mode.hide-cursor=hint1-mode.hide-cursor
+hint-adjust-mode.hint-adjustment-target-mode=hint1-mode
+hint-adjust-mode.hint.select=+f24
+hint-adjust-mode.hint.undo=+f24
+hint-adjust-mode.hint.transition-animation-enabled=false
+
+# Size, weight, and outline are three separate adjustments.
+hint-adjust-mode.increase-hint-font-size=+uparrow
+hint-adjust-mode.decrease-hint-font-size=+downarrow
+hint-adjust-mode.increase-hint-font-weight=+rightarrow
+hint-adjust-mode.decrease-hint-font-weight=+leftarrow
+hint-adjust-mode.increase-hint-outline-thickness=+pageup
+hint-adjust-mode.decrease-hint-outline-thickness=+pagedown
+
+hint-adjust-mode.lock-hint-adjustment=+enter
+hint-adjust-mode.cancel-hint-adjustment=+esc
+hint-adjust-mode.to.normal-mode=+enter | +esc
+```
+
+Setup modes are excluded from startup hint pre-warming. They render the complete current
+mesh on demand, retain only the latest requested adjustment, and leave the previous frame
+visible while its replacement is built. Intermediate previews are not added to the normal
+screen-sized pixmap cache.
+Font size and outline thickness change in 0.5 steps. Font weight steps through `thin`,
+`extra-light`, `light`, `normal`, `medium`, `demi-bold`, `bold`, `extra-bold`, and `black`.
+
+`lock-hint-adjustment` writes only the properties changed during that adjustment to the
+active configuration file. It updates both the normal and prefix hint characters, using
+the viewport-specific suffix currently in effect (for example, `.2560x1600-150%`), so
+the result remains locked after a restart. `cancel-hint-adjustment` restores the original
+appearance without writing the file. The current numeric values are logged after each
+change. All command combos in the example are configurable.
+
+`start-hint-adjustment` remains available for configurations that intentionally want to
+unlock the currently visible mode directly. A dedicated mode with
+`hint-adjustment-target-mode` is preferable when a full setup preview is desired.
+
 ### Hint prefix
 
 A hint is made of several keys (letters). For example, hint JKK is made of 3 keys: J, K and K.

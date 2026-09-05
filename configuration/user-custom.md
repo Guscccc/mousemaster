@@ -47,10 +47,17 @@ _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the
 
 - Display labels on the screen for direct mouse warping.
 - Similar to Vimium-like browser extensions, but applicable to the entire screen.
-- Trigger a second hint pass with a smaller hint grid centered around the mouse by holding _shift_ while selecting a hint.
+- Trigger a second hint pass with a smaller hint grid centered around the mouse by holding _ctrl_ while selecting a hint.
 - Undo an accidental key press with _backspace_.
 - A balance between hint size, number and screen space is crucial and can be configured: see `hint.font-size`, `hint.grid-max-column-count`, and `hint.grid-cell-width` in [user-custom.properties](user-custom.properties).
 - Go back to normal mode with _esc_ or _backspace_.
+
+## Hint Appearance Setup (_F10_ in normal mode)
+
+- Open a dedicated full-screen preview of the complete F-mode hint grid. Preview updates are latest-only and are not retained in the normal screen-sized hint cache.
+- Adjust font size with _up/down_, font weight with _left/right_, and outline thickness from 0 to 3.5 with _page up/page down_.
+- Press _enter_ to save the values for the active screen, or _esc_ / _F10_ to cancel. All return to normal mode.
+- The setup shortcut is configurable through `key-alias.hintappearancesetup`.
 
 ## UI Hint Mode (hold _alt_ then press _f_ in normal mode)
 

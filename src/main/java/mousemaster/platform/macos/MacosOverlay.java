@@ -199,6 +199,12 @@ public class MacosOverlay implements Overlay {
     }
 
     @Override
+    public void previewHintMesh(HintMesh hintMesh, Zoom zoom) {
+        hintMeshRenderer.previewHintMesh(hintMesh, zoom, MacosScreens.screens());
+        RuntimeDiagnostics.setHintVisible(true);
+    }
+
+    @Override
     public void hideHintMesh() {
         hintMeshRenderer.hideHintMesh();
         RuntimeDiagnostics.setHintVisible(false);

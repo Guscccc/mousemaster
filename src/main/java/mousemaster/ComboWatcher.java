@@ -1056,23 +1056,26 @@ public class ComboWatcher {
             }
             else {
                 List<Command> commands = comboCommands;
-                // We never want to execute (un)select hint key if the key event just
-                // switched the mode to a hint mode.
-                Predicate<Command> switchModeOrHintPredicate =
+                // A key that crossed a mode boundary must not immediately select a hint
+                // or open/close the hint appearance adjustment in the destination mode.
+                Predicate<Command> modeBoundaryOrHintPredicate =
                         c -> c instanceof Command.SwitchMode ||
                              c instanceof Command.SelectHintKey ||
-                             c instanceof Command.UnselectHintKey;
+                             c instanceof Command.UnselectHintKey ||
+                             c instanceof Command.StartHintAdjustment ||
+                             c instanceof Command.LockHintAdjustment ||
+                             c instanceof Command.CancelHintAdjustment;
                 if (ignoreSwitchModeAndHintCommands &&
                     commands.stream()
-                            .anyMatch(switchModeOrHintPredicate)) {
+                            .anyMatch(modeBoundaryOrHintPredicate)) {
                     if (logger.isDebugEnabled())
                         logger.debug("Ignoring commands (mode just changed): " +
                                      summarizeCommands(commands.stream()
-                                                               .filter(switchModeOrHintPredicate)
+                                                               .filter(modeBoundaryOrHintPredicate)
                                                                .toList()));
                     commands = commands.stream()
                                        .filter(Predicate.not(
-                                               switchModeOrHintPredicate))
+                                               modeBoundaryOrHintPredicate))
                                        .toList();
                 }
                 ComboAndCommands comboAndCommands = new ComboAndCommands(combo, commands, match);

@@ -28,6 +28,9 @@ public final class HintMeshRenderer {
     private static final Logger logger = LoggerFactory.getLogger(HintMeshRenderer.class);
 
     private static final long SLOW_PAINT_MS = 5;
+    private static final int DENSE_HINT_LABEL_THRESHOLD = 64;
+    private static final int DENSE_GLYPH_SUPERSAMPLE = 2;
+    private static final int DENSE_GLYPH_ATLAS_MAX_WIDTH = 4_096;
     private static final long MAX_HINT_MESH_PIXMAP_CACHE_BYTES = 256L * 1024 * 1024;
     private static final long MAX_OUTLINE_IMAGE_CACHE_BYTES = 64L * 1024 * 1024;
 
@@ -48,7 +51,13 @@ public final class HintMeshRenderer {
      */
     private final Map<TransparentWindow, Runnable> setUncachedHintMeshWindowRunnables =
             new LinkedHashMap<>();
+    /** Unparented containers owned by deferred builds, disposed if a newer build supersedes them. */
+    private final Map<TransparentWindow, QWidget> pendingHintMeshContainers =
+            new LinkedHashMap<>();
     private final Map<TransparentWindow, Runnable> cacheQtHintWindowIntoPixmapRunnables =
+            new LinkedHashMap<>();
+    /** Cache grabs promoted at the end of the previous update, after which Qt has painted once. */
+    private final Map<TransparentWindow, Runnable> readyCacheQtHintWindowIntoPixmapRunnables =
             new LinkedHashMap<>();
     private boolean preWarming;
     private Runnable messagePump;
@@ -204,8 +213,8 @@ public final class HintMeshRenderer {
         return windows;
     }
 
-    /** Runs one unit of deferred work per frame: the build this frame, the pixmap cache the
-     *  next. The platform overlay drives this once per frame. */
+    /** Runs one unit of deferred work per frame. A cache grab is first promoted to the ready map,
+     *  guaranteeing that QApplication processes at least one paint frame after its build. */
     public void runPendingWork() {
         advanceCropAnimationToFirstFrame();
         if (hintMeshFadeAnimator != null)
@@ -215,24 +224,34 @@ public final class HintMeshRenderer {
             List<Runnable> pending =
                     List.copyOf(setUncachedHintMeshWindowRunnables.values());
             setUncachedHintMeshWindowRunnables.clear();
+            pendingHintMeshContainers.clear();
             pending.forEach(Runnable::run);
             pumpDuringHintBuild = false;
             // Don't run the cache grab in the same tick: Qt hasn't painted
             // the window yet (processEvents runs before update in the main
             // loop). Let the next tick's processEvents paint, then grab.
         }
-        else if (!cacheQtHintWindowIntoPixmapRunnables.isEmpty()) {
+        else if (!readyCacheQtHintWindowIntoPixmapRunnables.isEmpty()) {
             List<Runnable> pending =
-                    List.copyOf(cacheQtHintWindowIntoPixmapRunnables.values());
-            cacheQtHintWindowIntoPixmapRunnables.clear();
+                    List.copyOf(readyCacheQtHintWindowIntoPixmapRunnables.values());
+            readyCacheQtHintWindowIntoPixmapRunnables.clear();
             pending.forEach(Runnable::run);
+        }
+        if (!cacheQtHintWindowIntoPixmapRunnables.isEmpty()) {
+            readyCacheQtHintWindowIntoPixmapRunnables.putAll(
+                    cacheQtHintWindowIntoPixmapRunnables);
+            cacheQtHintWindowIntoPixmapRunnables.clear();
         }
     }
 
     /** Drops pending build/cache runnables: container.grab() on a destroyed widget crashes. */
     public void cancelPendingBuild() {
         setUncachedHintMeshWindowRunnables.clear();
+        for (QWidget container : pendingHintMeshContainers.values())
+            disposeWidget(container);
+        pendingHintMeshContainers.clear();
         cacheQtHintWindowIntoPixmapRunnables.clear();
+        readyCacheQtHintWindowIntoPixmapRunnables.clear();
     }
 
     public void flushCache() {
@@ -280,6 +299,17 @@ public final class HintMeshRenderer {
 
     public boolean setHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch,
                                boolean allowFade, Set<Screen> screens) {
+        return setHintMesh(hintMesh, zoom, hintMatch, allowFade, screens, true);
+    }
+
+    public boolean previewHintMesh(HintMesh hintMesh, Zoom zoom,
+                                   Set<Screen> screens) {
+        return setHintMesh(hintMesh, zoom, false, false, screens, false);
+    }
+
+    private boolean setHintMesh(HintMesh hintMesh, Zoom zoom, boolean hintMatch,
+                                boolean allowFade, Set<Screen> screens,
+                                boolean cache) {
         boolean nonMatchShown = false;
         Objects.requireNonNull(hintMesh);
         if (!hintMesh.visible()) {
@@ -297,7 +327,7 @@ public final class HintMeshRenderer {
         if (hintMesh.hints().isEmpty()) {
             currentHintMesh = hintMesh;
             setHintMeshEndAnimation(false);
-            createOrUpdateHintMeshWindows(currentHintMesh, zoom, screens);
+            createOrUpdateHintMeshWindows(currentHintMesh, zoom, screens, cache);
             showingHintMesh = true;
             return false;
         }
@@ -316,7 +346,7 @@ public final class HintMeshRenderer {
             nonMatchShown = true;
         }
         currentHintMesh = hintMesh;
-        createOrUpdateHintMeshWindows(currentHintMesh, zoom, screens);
+        createOrUpdateHintMeshWindows(currentHintMesh, zoom, screens, cache);
         showingHintMesh = true;
         if (allowFade && (!wasShowing || fadeIn) && !hintMeshWindows.isEmpty()) {
             // Resolve fade settings from first screen's style.
@@ -383,6 +413,12 @@ public final class HintMeshRenderer {
 
     private void createOrUpdateHintMeshWindows(HintMesh hintMesh, Zoom zoom,
                                                Set<Screen> screens) {
+        createOrUpdateHintMeshWindows(hintMesh, zoom, screens, true);
+    }
+
+    private void createOrUpdateHintMeshWindows(HintMesh hintMesh, Zoom zoom,
+                                               Set<Screen> screens,
+                                               boolean cache) {
         Map<Screen, List<Hint>> hintsByScreen = hintsByScreen(hintMesh.hints(), screens);
         if (hintsByScreen.isEmpty() && hintMesh.backgroundArea() != null) {
             Rectangle backgroundArea = hintMesh.backgroundArea();
@@ -408,7 +444,7 @@ public final class HintMeshRenderer {
                         createHintMeshWindow(screen, hintsInScreen, zoom);
                 hintMeshWindows.put(screen, hintMeshWindow);
                 setHintMeshWindow(hintMeshWindow, hintMesh,
-                        screen.scale(), style, false);
+                        screen.scale(), style, false, cache);
             }
             else {
                 HintMeshWindow hintMeshWindow = new HintMeshWindow(existingWindow.window(),
@@ -421,7 +457,7 @@ public final class HintMeshRenderer {
 //                TransparentWindow window = existingWindow.window;
 //                logger.debug("Showing hints " + hintsInScreen.size() + " for " + screen + ", window = " + existingWindow.window.x() + " " + existingWindow.window.y() + " " + existingWindow.window.width() + " " + existingWindow.window.height());
                 setHintMeshWindow(hintMeshWindow, hintMesh,
-                        screen.scale(), style, zoomChanged);
+                        screen.scale(), style, zoomChanged, cache);
             }
         }
     }
@@ -586,17 +622,31 @@ public final class HintMeshRenderer {
                                   HintMesh hintMesh, double screenScale,
                                   HintMeshStyle style,
                                   boolean zoomChanged) {
-        setHintMeshWindow(hintMeshWindow, hintMesh, screenScale, style, zoomChanged, null);
+        setHintMeshWindow(hintMeshWindow, hintMesh, screenScale, style,
+                zoomChanged, null, true);
+    }
+
+    private void setHintMeshWindow(HintMeshWindow hintMeshWindow,
+                                   HintMesh hintMesh, double screenScale,
+                                   HintMeshStyle style, boolean zoomChanged,
+                                   boolean cache) {
+        setHintMeshWindow(hintMeshWindow, hintMesh, screenScale, style,
+                zoomChanged, null, cache);
     }
 
     private void setHintMeshWindow(HintMeshWindow hintMeshWindow,
                                           HintMesh hintMesh, double screenScale,
-                                          HintMeshStyle style,
-                                          boolean zoomChanged,
-                                          PixmapAndPosition matchBoxPixmap) {
+                                           HintMeshStyle style,
+                                           boolean zoomChanged,
+                                           PixmapAndPosition matchBoxPixmap,
+                                           boolean cache) {
         TransparentWindow window = hintMeshWindow.window;
         cacheQtHintWindowIntoPixmapRunnables.remove(window);
+        readyCacheQtHintWindowIntoPixmapRunnables.remove(window);
         setUncachedHintMeshWindowRunnables.remove(window);
+        QWidget abandonedContainer = pendingHintMeshContainers.remove(window);
+        if (abandonedContainer != null)
+            disposeWidget(abandonedContainer);
         // A match crop zooms into a just-typed hint's box (animateHintMatch seeds it with that box's
         // screenshot); it plus the content render that follows form a drill. Was this render one, or the last?
         boolean matchCropBefore = hintMeshWindow.lastWasMatchCrop.get();
@@ -701,7 +751,6 @@ public final class HintMeshRenderer {
         List<QWidget> oldContainers = containers(window);
         QWidget oldContainer = oldContainers.isEmpty() ? null : oldContainers.getFirst();
         boolean oldContainerHidden = oldContainer == null || oldContainer.isHidden();
-        window.clearWindow();
         // Compute background color for both the window and the container clear.
         Rectangle backgroundArea = hintMesh.backgroundArea();
         QColor backgroundColor = backgroundArea != null && style.backgroundOpacity() > 0 ?
@@ -732,6 +781,7 @@ public final class HintMeshRenderer {
             window.setBackground(null, null);
         }
         if (hintMeshWindow.hints().isEmpty()) {
+            window.clearWindow();
             QWidget container = new QWidget(window);
             container.setGeometry(0, 0, 0, 0);
             container.show();
@@ -757,8 +807,6 @@ public final class HintMeshRenderer {
         QWidget newContainer;
         if (pixmapAndPosition != null) {
             logger.trace("Using cached hint mesh pixmap " + pixmapAndPosition);
-            ClearBackgroundQLabel pixmapLabel = new ClearBackgroundQLabel();
-            pixmapLabel.setPixmap(pixmapAndPosition.pixmap);
             Hint originalFirstHint = pixmapAndPosition.originalHintMesh.hints().getFirst();
             int originalWindowX = pixmapAndPosition.windowX;
             int originalWindowY = pixmapAndPosition.windowY;
@@ -767,12 +815,36 @@ public final class HintMeshRenderer {
             // the new hint mesh.
             QPixmap cachedPixmap = pixmapAndPosition.pixmap();
             double pixmapScale = cachedPixmap.devicePixelRatio();
-            pixmapLabel.setGeometry(pixmapAndPosition.x() + (int) Math.round(newFirstHint.centerX() - window.x() - (originalFirstHint.centerX() - originalWindowX)),
-                    pixmapAndPosition.y() + (int) Math.round(newFirstHint.centerY() - window.y() - (originalFirstHint.centerY() - originalWindowY)),
-                    (int) Math.round(cachedPixmap.width() / pixmapScale),
-                    (int) Math.round(cachedPixmap.height() / pixmapScale));
+            int pixmapX = pixmapAndPosition.x() +
+                    (int) Math.round(newFirstHint.centerX() - window.x() -
+                                     (originalFirstHint.centerX() - originalWindowX));
+            int pixmapY = pixmapAndPosition.y() +
+                    (int) Math.round(newFirstHint.centerY() - window.y() -
+                                     (originalFirstHint.centerY() - originalWindowY));
+            int pixmapWidth = (int) Math.round(cachedPixmap.width() / pixmapScale);
+            int pixmapHeight = (int) Math.round(cachedPixmap.height() / pixmapScale);
+            boolean animateTransition = style.transitionAnimationEnabled() && isHintGrid &&
+                                        !oldContainerHidden && !zoomChanged;
+            // Appearance setup swaps cached, same-sized full-screen pixmaps repeatedly. Reuse the
+            // existing label instead of creating and disposeLater-ing a native QWidget per key
+            // press; rapid swaps could otherwise wedge Qt's deferred-deletion/paint path.
+            if (!animateTransition && !zoomChanged && !cropAnimating &&
+                !matchCropBefore && !matchCropNow && isHintGrid &&
+                pixmapAndPosition.boxes() != null &&
+                oldContainer instanceof ClearBackgroundQLabel pixmapLabel) {
+                pixmapLabel.setPixmap(cachedPixmap);
+                pixmapLabel.setGeometry(pixmapX, pixmapY, pixmapWidth, pixmapHeight);
+                pixmapLabel.show();
+                morphBorders(window, hintMeshWindow, pixmapLabel,
+                        pixmapAndPosition.boxes(), false, transitionAnimationDuration);
+                window.show();
+                return;
+            }
+            window.clearWindow();
+            ClearBackgroundQLabel pixmapLabel = new ClearBackgroundQLabel();
+            pixmapLabel.setPixmap(cachedPixmap);
+            pixmapLabel.setGeometry(pixmapX, pixmapY, pixmapWidth, pixmapHeight);
             newContainer = pixmapLabel;
-            boolean animateTransition = style.transitionAnimationEnabled() && isHintGrid && !oldContainerHidden && !zoomChanged;
             transitionHintContainers(animateTransition, oldContainer, newContainer,
                     window, hintMeshWindow, transitionAnimationDuration);
             if (pixmapAndPosition.boxes() != null)
@@ -815,27 +887,27 @@ public final class HintMeshRenderer {
                         // (which never animate or cache) still need it created.
                         morphBorders(window, hintMeshWindow, container, boxes, animateTransition,
                                 transitionAnimationDuration);
-                        if (isHintGrid) {
+                        if (isHintGrid && cache) {
                             // Defer the pixmap cache grab to the next frame so the hint mesh is shown
                             // immediately; the grab is expensive (~90ms at 4K when cold).
                             cacheQtHintWindowIntoPixmapRunnables.put(window, () ->
                                 cacheQtHintWindowIntoPixmap(window, container, hintMeshKey, hintMesh, boxes));
                         }
                     };
-            // Run immediately when hints are already visible (to avoid a
-            // blank frame), or when the build is expected to be fast.
-            // Defer the expensive initial build to update() where we can
-            // pump messages without being inside the keyboard hook callback.
-            if (!oldContainerHidden
-                    || !hintMesh.selectedKeySequence().isEmpty()
-                    || hintMesh.hints().size() < 100
-            ) {
-                setUncachedHintMeshWindowRunnable.run();
-            }
-            else {
+            // Appearance previews are always deferred and latest-only. Keep the previous
+            // full-screen frame visible while the replacement is built, and never enter this
+            // expensive path from a keyboard action.
+            boolean deferBuild = !cache && isHintGrid && hintMesh.hints().size() >= 100 ||
+                                 oldContainerHidden &&
+                                 hintMesh.selectedKeySequence().isEmpty() &&
+                                 hintMesh.hints().size() >= 100;
+            if (deferBuild) {
                 setUncachedHintMeshWindowRunnables.put(window,
                         setUncachedHintMeshWindowRunnable);
+                pendingHintMeshContainers.put(window, container);
             }
+            else
+                setUncachedHintMeshWindowRunnable.run();
         }
     }
 
@@ -979,6 +1051,17 @@ public final class HintMeshRenderer {
         QRect containerGeometry = contentContainer.geometry();
         int originX = containerGeometry.x(), originY = containerGeometry.y();
         containerGeometry.dispose();
+        // An appearance-preview swap changes only the cached label pixmap. Rebuilding thousands
+        // of identical border objects and a full-screen border widget made even a cache hit stall
+        // the input loop. clearWindow() detached the existing layer, so just attach it again.
+        if (!animateTransition && cropAnimation == null && morph.layer != null &&
+            sameBorders(morph.layer.boxes, newBoxes, originX, originY)) {
+            morph.layer.setParent(window);
+            morph.layer.raise();
+            morph.layer.show();
+            window.show();
+            return;
+        }
         // Where each old border sits now (window coords), so its box resumes from there without a jump.
         Map<List<Key>, Rectangle> startByKey = new HashMap<>();
         if (animateTransition && morph.layer != null)
@@ -1069,6 +1152,25 @@ public final class HintMeshRenderer {
         animation.start();
     }
 
+    private static boolean sameBorders(List<HintBox> currentBoxes,
+                                       List<HintBox> newBoxes,
+                                       int originX, int originY) {
+        if (currentBoxes.size() != newBoxes.size())
+            return false;
+        if (!currentBoxes.isEmpty() &&
+            !currentBoxes.getFirst().sameSharedBorderStyle(newBoxes.getFirst()))
+            return false;
+        for (int i = 0; i < currentBoxes.size(); i++) {
+            HintBox current = currentBoxes.get(i);
+            HintBox next = newBoxes.get(i);
+            if (current.x != next.x + originX || current.y != next.y + originY ||
+                current.width != next.width || current.height != next.height ||
+                !current.sameBorderEdges(next))
+                return false;
+        }
+        return true;
+    }
+
     /** Hands the cropped container's visible region, in window coordinates, to {@code clip} each frame.
      *  Read from the container, not rebuilt from the animation's rects, so the borders clip to exactly
      *  what their content shows even when the crop animates a container consolidated from an
@@ -1121,9 +1223,9 @@ public final class HintMeshRenderer {
      *  the widget leaves it behind. */
     private static void disposeWidget(QWidget widget) {
         if (widget instanceof HintPaintLayer layer)
-            layer.disposeShadowPixmap();
+            layer.disposeRenderBuffers();
         for (HintPaintLayer layer : widget.findChildren(HintPaintLayer.class))
-            layer.disposeShadowPixmap();
+            layer.disposeRenderBuffers();
         widget.disposeLater();
     }
 
@@ -1429,13 +1531,24 @@ public final class HintMeshRenderer {
             if (!hint.startsWith(hintMesh.selectedKeySequence()))
                 continue;
             List<Key> labelKeys = labelOverridden ? labelOverride : hint.keySequence();
-            int totalXAdvance = labelFontStyle.defaultStyle()
-                                              .metrics()
-                                              .horizontalAdvance(labelKeys
-                                                                     .stream()
-                                                                     .map(Key::hintLabel)
-                                                                     .collect(
-                                                                             Collectors.joining()));
+            int totalXAdvance;
+            if (hints.size() >= DENSE_HINT_LABEL_THRESHOLD) {
+                // Measuring every unique pair crosses JNI once per cell. Dense meshes use
+                // single-key measurements; hint labels are positioned per key below anyway.
+                totalXAdvance = labelKeys.stream()
+                                         .mapToInt(key -> xAdvancesByString.get(
+                                                 key.hintLabel()))
+                                         .sum();
+            }
+            else {
+                totalXAdvance = labelFontStyle.defaultStyle()
+                                                  .metrics()
+                                                  .horizontalAdvance(labelKeys
+                                                                         .stream()
+                                                                         .map(Key::hintLabel)
+                                                                         .collect(
+                                                                                 Collectors.joining()));
+            }
             // Size of cell for screen selection hint is not configured by user.
             // The default size is used and it is too small (and will be less than totalXAdvance).
             int cellHorizontalPadding = (int) Math.round(style.cellHorizontalPadding());
@@ -2084,6 +2197,23 @@ public final class HintMeshRenderer {
         public int width() { return width; }
         public int height() { return height; }
 
+        private boolean sameSharedBorderStyle(HintBox other) {
+            return borderLength == other.borderLength &&
+                   borderThickness == other.borderThickness &&
+                   borderRadius == other.borderRadius &&
+                   isHintPartOfGrid == other.isHintPartOfGrid &&
+                   drawGridEdgeBorders == other.drawGridEdgeBorders &&
+                   Double.compare(qtScaleFactor, other.qtScaleFactor) == 0 &&
+                   borderColor.equals(other.borderColor);
+        }
+
+        private boolean sameBorderEdges(HintBox other) {
+            return gridLeftEdge == other.gridLeftEdge &&
+                   gridTopEdge == other.gridTopEdge &&
+                   gridRightEdge == other.gridRightEdge &&
+                   gridBottomEdge == other.gridBottomEdge;
+        }
+
         public QRect geometry() {
             return new QRect(x, y, width, height);
         }
@@ -2521,8 +2651,6 @@ public final class HintMeshRenderer {
 
     public static class HintLabel {
 
-        /** Refilled by every outline paint; painting is single-threaded. */
-        private static final QPainterPath outlinePath = new QPainterPath();
         private static final WeightedLruCache<OutlineKey, OutlineImage> outlineImages =
                 new WeightedLruCache<>(MAX_OUTLINE_IMAGE_CACHE_BYTES,
                         outline -> outline.image().sizeInBytes(),
@@ -2541,15 +2669,232 @@ public final class HintMeshRenderer {
             return outlineImages.weight();
         }
 
-        /** A glyph and where it sits in the label it belongs to. */
-        private record GlyphPlacement(String text, int x, int y) {
-        }
-
-        /** Everything the rasterized outline of a label depends on. */
-        private record OutlineKey(List<GlyphPlacement> glyphs, int rgba, int thickness) {
+        /** Everything the rasterized outline of one glyph depends on. */
+        private record OutlineKey(String text, String fontKey, int rgba,
+                                  int thickness) {
         }
 
         private record OutlineImage(QImage image, int x, int y) {
+        }
+
+        private static final class DenseGlyph {
+            private final String text;
+            private final int left;
+            private final int top;
+            private final int width;
+            private final int height;
+            private int atlasX;
+            private int atlasY;
+            private byte[] fillPixels;
+            private byte[] outlinePixels;
+
+            private DenseGlyph(String text, Rectangle ink, int padding) {
+                this.text = text;
+                left = ink.x() - padding;
+                top = ink.y() - padding;
+                width = Math.max(1, ink.width() + padding * 2);
+                height = Math.max(1, ink.height() + padding * 2);
+            }
+        }
+
+        private static final class DenseGlyphGroup {
+            private final QtFontStyle style;
+            private final Map<String, DenseGlyph> glyphs = new LinkedHashMap<>();
+
+            private DenseGlyphGroup(QtFontStyle style) {
+                this.style = style;
+            }
+        }
+
+        private record DenseGlyphPlacement(DenseGlyphGroup group, String text,
+                                           int baselineX, int baselineY) {
+        }
+
+        /**
+         * Dense grids are flattened with one GDI text pass and pure-Java composition. Calling
+         * QPainter.drawText for every glyph makes a 96x96 mesh occupy the UI thread for tens of
+         * seconds on Windows.
+         */
+        static QImage renderDenseLayer(List<HintLabel> labels, int width, int height,
+                                       int originX, int originY) {
+            if (width <= 0 || height <= 0)
+                return null;
+            IdentityHashMap<QtFontStyle, DenseGlyphGroup> groups = new IdentityHashMap<>();
+            List<DenseGlyphPlacement> placements = new ArrayList<>(labels.size() * 2);
+            for (HintLabel label : labels) {
+                for (HintKeyText keyText : label.keyTexts) {
+                    QtFontStyle style = label.hintKeyTextQtFontStyle(keyText);
+                    if (style.color().alpha() == 0 &&
+                        (style.outlineThickness() == 0 ||
+                         style.outlineColor().alpha() == 0))
+                        continue;
+                    DenseGlyphGroup group = groups.computeIfAbsent(style,
+                            DenseGlyphGroup::new);
+                    int padding = Math.max(2,
+                            (int) Math.ceil(style.outlineThickness() / 2d) + 2);
+                    group.glyphs.computeIfAbsent(keyText.text(), text ->
+                            new DenseGlyph(text,
+                                    QtHintFont.tightBounds(style.metrics(), text), padding));
+                    placements.add(new DenseGlyphPlacement(group, keyText.text(),
+                            label.x + keyText.x() - label.left - originX,
+                            label.y + keyText.y() - label.top - originY));
+                }
+            }
+            for (DenseGlyphGroup group : groups.values())
+                rasterizeDenseGlyphGroup(group);
+
+            byte[] layer = new byte[Math.multiplyExact(Math.multiplyExact(width, height), 4)];
+            // Outlines are a shared underlay. Drawing every fill afterwards prevents a neighboring
+            // glyph's outline from covering the text, even in tightly spaced cells.
+            for (DenseGlyphPlacement placement : placements) {
+                DenseGlyph glyph = placement.group().glyphs.get(placement.text());
+                blendPremultiplied(layer, width, height, glyph.outlinePixels,
+                        glyph.width, glyph.height,
+                        placement.baselineX() + glyph.left,
+                        placement.baselineY() + glyph.top);
+            }
+            for (DenseGlyphPlacement placement : placements) {
+                DenseGlyph glyph = placement.group().glyphs.get(placement.text());
+                blendPremultiplied(layer, width, height, glyph.fillPixels,
+                        glyph.width, glyph.height,
+                        placement.baselineX() + glyph.left,
+                        placement.baselineY() + glyph.top);
+            }
+            return new QImage(layer, width, height,
+                    QImage.Format.Format_ARGB32_Premultiplied);
+        }
+
+        private static void rasterizeDenseGlyphGroup(DenseGlyphGroup group) {
+            int supersample = DENSE_GLYPH_SUPERSAMPLE;
+            int x = 0;
+            int y = 0;
+            int rowHeight = 0;
+            int atlasWidth = 1;
+            for (DenseGlyph glyph : group.glyphs.values()) {
+                int sampledWidth = glyph.width * supersample;
+                int sampledHeight = glyph.height * supersample;
+                if (x != 0 && x + sampledWidth > DENSE_GLYPH_ATLAS_MAX_WIDTH) {
+                    x = 0;
+                    y += rowHeight;
+                    rowHeight = 0;
+                }
+                glyph.atlasX = x;
+                glyph.atlasY = y;
+                x += sampledWidth;
+                rowHeight = Math.max(rowHeight, sampledHeight);
+                atlasWidth = Math.max(atlasWidth, x);
+            }
+            int atlasHeight = Math.max(1, y + rowHeight);
+            QImage atlas = new QImage(atlasWidth, atlasHeight,
+                    QImage.Format.Format_ARGB32_Premultiplied);
+            atlas.fill(0);
+            setQImageDpiForScreen(atlas, group.style.screenScale() * supersample);
+            QPainter painter = new QPainter(atlas);
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, true);
+            painter.setFont(group.style.font());
+            QColor maskColor = group.style.color().alpha() >=
+                               group.style.outlineColor().alpha() ?
+                    group.style.color() : group.style.outlineColor();
+            painter.setPen(maskColor);
+            for (DenseGlyph glyph : group.glyphs.values())
+                painter.drawText(glyph.atlasX - glyph.left * supersample,
+                        glyph.atlasY - glyph.top * supersample, glyph.text);
+            painter.end();
+            painter.dispose();
+
+            int atlasStride = Math.toIntExact(atlas.bytesPerLine());
+            byte[] atlasPixels = new byte[(int) atlas.sizeInBytes()];
+            atlas.bits().get(0, atlasPixels, 0, atlasPixels.length);
+            atlas.dispose();
+            for (DenseGlyph glyph : group.glyphs.values()) {
+                int sampledWidth = glyph.width * supersample;
+                int sampledHeight = glyph.height * supersample;
+                byte[] sampledMask = new byte[sampledWidth * sampledHeight * 4];
+                for (int row = 0; row < sampledHeight; row++)
+                    System.arraycopy(atlasPixels,
+                            (glyph.atlasY + row) * atlasStride + glyph.atlasX * 4,
+                            sampledMask, row * sampledWidth * 4, sampledWidth * 4);
+                normalizeMaskAlpha(sampledMask, maskColor.alpha());
+                byte[] mask = HintRasterOutline.downsample(sampledMask,
+                        sampledWidth, sampledHeight, supersample);
+                glyph.fillPixels = colorizeGlyph(mask, group.style.color().rgba());
+                glyph.outlinePixels =
+                        group.style.outlineThickness() == 0 ||
+                         group.style.outlineColor().alpha() == 0 ?
+                                new byte[mask.length] :
+                                HintRasterOutline.downsample(
+                                        HintRasterOutline.create(sampledMask,
+                                                sampledWidth, sampledHeight,
+                                                group.style.outlineColor().rgba(),
+                                                group.style.outlineThickness() * supersample),
+                                        sampledWidth, sampledHeight, supersample);
+            }
+        }
+
+        private static void normalizeMaskAlpha(byte[] mask, int sourceAlpha) {
+            if (sourceAlpha == 255)
+                return;
+            for (int pixel = 0; pixel < mask.length; pixel += 4) {
+                int alpha = Math.min(255,
+                        ((mask[pixel + 3] & 0xFF) * 255 + sourceAlpha / 2) / sourceAlpha);
+                mask[pixel + 3] = (byte) alpha;
+            }
+        }
+
+        private static byte[] colorizeGlyph(byte[] mask, int rgba) {
+            byte[] result = new byte[mask.length];
+            int colorAlpha = rgba >>> 24;
+            int red = rgba >>> 16 & 0xFF;
+            int green = rgba >>> 8 & 0xFF;
+            int blue = rgba & 0xFF;
+            for (int pixel = 0; pixel < mask.length; pixel += 4) {
+                int alpha = ((mask[pixel + 3] & 0xFF) * colorAlpha + 127) / 255;
+                result[pixel] = (byte) ((blue * alpha + 127) / 255);
+                result[pixel + 1] = (byte) ((green * alpha + 127) / 255);
+                result[pixel + 2] = (byte) ((red * alpha + 127) / 255);
+                result[pixel + 3] = (byte) alpha;
+            }
+            return result;
+        }
+
+        private static void blendPremultiplied(byte[] destination,
+                                               int destinationWidth,
+                                               int destinationHeight,
+                                               byte[] source,
+                                               int sourceWidth,
+                                               int sourceHeight,
+                                               int destinationX,
+                                               int destinationY) {
+            if (source == null)
+                return;
+            int firstX = Math.max(0, -destinationX);
+            int firstY = Math.max(0, -destinationY);
+            int lastX = Math.min(sourceWidth, destinationWidth - destinationX);
+            int lastY = Math.min(sourceHeight, destinationHeight - destinationY);
+            for (int y = firstY; y < lastY; y++) {
+                int sourcePixel = (y * sourceWidth + firstX) * 4;
+                int destinationPixel =
+                        ((destinationY + y) * destinationWidth + destinationX + firstX) * 4;
+                for (int x = firstX; x < lastX; x++) {
+                    int sourceAlpha = source[sourcePixel + 3] & 0xFF;
+                    if (sourceAlpha != 0) {
+                        int inverseAlpha = 255 - sourceAlpha;
+                        for (int channel = 0; channel < 3; channel++) {
+                            int value = (source[sourcePixel + channel] & 0xFF) +
+                                    ((destination[destinationPixel + channel] & 0xFF) *
+                                     inverseAlpha + 127) / 255;
+                            destination[destinationPixel + channel] =
+                                    (byte) Math.min(255, value);
+                        }
+                        int alpha = sourceAlpha +
+                                ((destination[destinationPixel + 3] & 0xFF) *
+                                 inverseAlpha + 127) / 255;
+                        destination[destinationPixel + 3] = (byte) Math.min(255, alpha);
+                    }
+                    sourcePixel += 4;
+                    destinationPixel += 4;
+                }
+            }
         }
 
         private final QtHintFontStyle labelFontStyle;
@@ -2770,7 +3115,8 @@ public final class HintMeshRenderer {
                         k -> k.isPrefix() && k.isFocused());
             }
 
-            // Text punches through outline (and shadow, handled in pre-render) but blends over the box.
+            // The outline is derived from this same hinted raster and contains only pixels outside
+            // it, so it cannot cover or distort the glyph at small font sizes.
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver);
             for (HintKeyText keyText : keyTexts) {
                 QtFontStyle qtFontStyle = hintKeyTextQtFontStyle(keyText);
@@ -2790,72 +3136,63 @@ public final class HintMeshRenderer {
                                           Predicate<HintKeyText> filter) {
             if (qtFontStyle.outlineThickness() == 0 || qtFontStyle.outlineColor().alpha() == 0)
                 return;
-            boolean hasKeys = false;
             for (HintKeyText keyText : keyTexts) {
                 if (filter.test(keyText)) {
-                    hasKeys = true;
-                    break;
+                    QColor outlineColor = forceOpaque ?
+                            opaqueColor(qtFontStyle.outlineColor()) : qtFontStyle.outlineColor();
+                    // A 96x96 grid contains 9,216 labels but only 96 glyphs. Caching each glyph at
+                    // its baseline avoids rasterizing every pair during startup pre-warming.
+                    OutlineKey outlineKey = new OutlineKey(keyText.text(),
+                            qtFontStyle.fontKey(), outlineColor.rgba(),
+                            qtFontStyle.outlineThickness());
+                    OutlineImage outline = outlineImages.get(outlineKey);
+                    if (outline == null) {
+                        outline = renderOutline(outlineKey.text(), qtFontStyle, outlineColor,
+                                qtFontStyle.outlineThickness());
+                        if (outline != null)
+                            outlineImages.put(outlineKey, outline);
+                    }
+                    if (outline != null)
+                        painter.drawImage(keyText.x() - left + outline.x(),
+                                keyText.y() - top + outline.y(), outline.image());
                 }
             }
-            if (!hasKeys)
-                return;
-            QColor outlineColor = forceOpaque ?
-                    opaqueColor(qtFontStyle.outlineColor()) : qtFontStyle.outlineColor();
-            List<GlyphPlacement> glyphs = new ArrayList<>(keyTexts.size());
-            for (HintKeyText keyText : keyTexts)
-                if (filter.test(keyText))
-                    glyphs.add(new GlyphPlacement(keyText.text(), keyText.x() - left,
-                            keyText.y() - top));
-            // Building and stroking a glyph outline costs ~85us, and a hint mesh draws the same
-            // handful of labels over and over, so each is rasterized once and blitted after.
-            OutlineKey outlineKey = new OutlineKey(glyphs, outlineColor.rgba(),
-                    qtFontStyle.outlineThickness());
-            OutlineImage outline = outlineImages.get(outlineKey);
-            if (outline == null) {
-                // One path, stroked once: a path per glyph would stroke overlapping
-                // glyphs twice.
-                outlinePath.clear();
-                for (GlyphPlacement glyph : outlineKey.glyphs())
-                    qtFontStyle.addTextPath(outlinePath, glyph.text(), glyph.x(),
-                            glyph.y());
-                outline = renderOutline(outlinePath, outlineColor,
-                        qtFontStyle.outlineThickness());
-                if (outline != null)
-                    outlineImages.put(outlineKey, outline);
-            }
-            if (outline != null)
-                painter.drawImage(outline.x(), outline.y(), outline.image());
         }
 
-        /** Rasterizes the stroked path onto a transparent image, offset by whole pixels so the
-         *  stroke lands on the same subpixel phase as painting it directly would. */
-        private static OutlineImage renderOutline(QPainterPath path, QColor color,
+        private static OutlineImage renderOutline(String text,
+                                                   QtFontStyle qtFontStyle, QColor color,
                                                    int thickness) {
-            QRectF strokeBounds = path.boundingRect();
-            int left = (int) Math.floor(strokeBounds.x()) - thickness - 1;
-            int top = (int) Math.floor(strokeBounds.y()) - thickness - 1;
-            int width = (int) Math.ceil(strokeBounds.x() + strokeBounds.width()) - left +
-                        thickness + 1;
-            int height = (int) Math.ceil(strokeBounds.y() + strokeBounds.height()) - top +
-                         thickness + 1;
-            strokeBounds.dispose();
+            Rectangle ink = QtHintFont.tightBounds(qtFontStyle.metrics(), text);
+            int padding = (int) Math.ceil(thickness / 2d) + 2;
+            int left = ink.x() - padding;
+            int top = ink.y() - padding;
+            int width = ink.width() + padding * 2;
+            int height = ink.height() + padding * 2;
             if (width <= 0 || height <= 0)
                 return null;
-            QImage image = new QImage(width, height,
+            QImage glyphImage = new QImage(width, height,
                     QImage.Format.Format_ARGB32_Premultiplied);
             QColor transparent = new QColor(0, 0, 0, 0);
-            image.fill(transparent);
+            glyphImage.fill(transparent);
             transparent.dispose();
-            QPainter painter = new QPainter(image);
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, true);
+            setQImageDpiForScreen(glyphImage, qtFontStyle.screenScale());
+            QPainter painter = new QPainter(glyphImage);
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, true);
             painter.translate(-left, -top);
-            painter.setPen(QtColorUtil.qPen(color, thickness, Qt.PenCapStyle.SquareCap,
-                    Qt.PenJoinStyle.RoundJoin));
-            painter.setBrush(Qt.BrushStyle.NoBrush);
-            painter.drawPath(path);
+            painter.setFont(qtFontStyle.font());
+            painter.setPen(color);
+            painter.drawText(0, 0, text);
             painter.end();
             painter.dispose();
-            return new OutlineImage(image, left, top);
+            byte[] glyphPixels = new byte[width * height * 4];
+            glyphImage.bits().get(0, glyphPixels, 0, glyphPixels.length);
+            glyphImage.dispose();
+            normalizeMaskAlpha(glyphPixels, color.alpha());
+            byte[] outlinePixels = HintRasterOutline.create(glyphPixels, width, height,
+                    color.rgba(), thickness);
+            QImage outlineImage = new QImage(outlinePixels, width, height,
+                    QImage.Format.Format_ARGB32_Premultiplied);
+            return new OutlineImage(outlineImage, left, top);
         }
 
         ShadowGroupKey shadowGroupKey(HintKeyText keyText) {
@@ -3186,6 +3523,7 @@ public final class HintMeshRenderer {
         // Pre-rendered shadow-only pixmap (null if no shadow or opaque text).
         private QPixmap shadowPixmap;
         private int shadowPixmapX, shadowPixmapY;
+        private QImage denseLabelImage;
         private QRect crop;
         // The interrupted grids' borders, drawn beneath this layer's own so they can shrink with their
         // content (their own crop) while these boxes stay put.
@@ -3288,6 +3626,14 @@ public final class HintMeshRenderer {
             shadowPixmap = null;
         }
 
+        void disposeRenderBuffers() {
+            disposeShadowPixmap();
+            if (denseLabelImage != null) {
+                denseLabelImage.dispose();
+                denseLabelImage = null;
+            }
+        }
+
         @Override
         protected void paintEvent(QPaintEvent event) {
             RuntimeDiagnostics.hintPainted();
@@ -3332,8 +3678,17 @@ public final class HintMeshRenderer {
                 boxPainter.accept(box, painter);
             if (shadowPixmap != null)
                 painter.drawPixmap(shadowPixmapX, shadowPixmapY, shadowPixmap);
-            for (HintLabel label : labels)
-                label.paint(painter);
+            if (Os.windows && labels.size() >= DENSE_HINT_LABEL_THRESHOLD) {
+                if (denseLabelImage == null)
+                    denseLabelImage = HintLabel.renderDenseLayer(labels, width(), height(),
+                            originX, originY);
+                if (denseLabelImage != null)
+                    painter.drawImage(originX, originY, denseLabelImage);
+            }
+            else {
+                for (HintLabel label : labels)
+                    label.paint(painter);
+            }
             painter.end();
             painter.dispose();
         }
@@ -3398,7 +3753,8 @@ public final class HintMeshRenderer {
         PixmapAndPosition pixmapAndPosition =
                 new PixmapAndPosition(pixmap, boxWindowX, boxWindowY, null, hintMesh,
                         hintMeshWindow.window.x(), hintMeshWindow.window.y());
-        setHintMeshWindow(hintMeshWindow, hintMesh, -1, style, false, pixmapAndPosition);
+        setHintMeshWindow(hintMeshWindow, hintMesh, -1, style, false,
+                pixmapAndPosition, true);
     }
 
 }

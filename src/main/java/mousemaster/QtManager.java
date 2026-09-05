@@ -24,6 +24,7 @@ public class QtManager {
 
     private static final Logger logger = LoggerFactory.getLogger(QtManager.class.getName());
     private static final Queue<Runnable> pendingActions = new ConcurrentLinkedQueue<>();
+    private static boolean processingPendingActions;
     private static final NativeEventLoopScope NOOP_NATIVE_EVENT_LOOP_SCOPE =
             new NativeEventLoopScope(null);
 
@@ -130,18 +131,38 @@ public class QtManager {
 
     public static void processEvents() {
         RuntimeDiagnostics.qtEventPump();
-        for (Runnable action; (action = pendingActions.poll()) != null;) {
-            RuntimeDiagnostics.qtAction();
-            try {
-                action.run();
-            } catch (Throwable e) {
-                logger.error("Unable to run queued Qt action", e);
-            }
-        }
+        drainPendingActions();
         QApplication.processEvents();
         // disposeLater posts a deletion that only an exec() loop returning to itself carries
         // out, and this application never runs one: without this the widgets pile up.
         QApplication.sendPostedEvents(null, QEvent.Type.DeferredDispose);
+    }
+
+    static void drainPendingActions() {
+        if (processingPendingActions)
+            return;
+        processingPendingActions = true;
+        try {
+            // Work queued by an action belongs to the next event-loop iteration. Otherwise an
+            // action that reschedules itself can keep this loop alive indefinitely and prevent
+            // QApplication from dispatching close, keyboard, and paint events.
+            int actionCount = pendingActions.size();
+            for (int actionIndex = 0; actionIndex < actionCount; actionIndex++) {
+                Runnable action = pendingActions.poll();
+                if (action == null)
+                    break;
+                RuntimeDiagnostics.qtAction();
+                try {
+                    action.run();
+                }
+                catch (Throwable e) {
+                    logger.error("Unable to run queued Qt action", e);
+                }
+            }
+        }
+        finally {
+            processingPendingActions = false;
+        }
     }
 
     /**

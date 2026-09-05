@@ -6,6 +6,8 @@ import mousemaster.Key;
 import mousemaster.KeyboardLayout;
 import mousemaster.PropertiesReader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MacosCommandShortcutTest {
 
     @Test
+    @EnabledOnOs(OS.MAC)
     void eventTapObservesLeftMousePresses() {
         assertNotEquals(0, MacosKeyboardEventTap.eventMask() &
                            CoreGraphics.eventMaskBit(CoreGraphics.leftMouseDown));

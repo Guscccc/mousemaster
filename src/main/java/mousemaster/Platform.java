@@ -22,6 +22,10 @@ public interface Platform extends ModeListener {
         update.run();
     }
 
+    default void deferInputStateUpdate(Runnable update) {
+        runInputStateUpdate(update);
+    }
+
     /** Platform-specific shortcut modifiers whose chords bypass Mousemaster. */
     default void setPassThroughShortcutModifiers(Set<Key> modifiers) {}
 

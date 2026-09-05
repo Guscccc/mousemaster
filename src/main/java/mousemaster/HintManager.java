@@ -10,6 +10,7 @@ import mousemaster.platform.UiAutomation.UiElement;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -26,6 +27,7 @@ public class HintManager implements ModeListener, MousePositionListener {
     private final Overlay overlay;
     private final UiAutomation uiAutomation;
     private final ActiveAppFinder activeAppFinder;
+    private final HintAppearanceAdjuster hintAppearanceAdjuster;
     private ModeController modeController;
     private HintMesh hintMesh;
     private ViewportFilter screenFilter;
@@ -87,12 +89,23 @@ public class HintManager implements ModeListener, MousePositionListener {
             ScreenManager screenManager,
             MouseManager mouseManager, Overlay overlay,
             UiAutomation uiAutomation, ActiveAppFinder activeAppFinder) {
+        this(positionHistoryConfigurationByName, screenManager, mouseManager, overlay,
+                uiAutomation, activeAppFinder, null);
+    }
+
+    public HintManager(
+            Map<String, PositionHistoryConfiguration> positionHistoryConfigurationByName,
+            ScreenManager screenManager,
+            MouseManager mouseManager, Overlay overlay,
+            UiAutomation uiAutomation, ActiveAppFinder activeAppFinder,
+            Path configurationPath) {
         this.positionHistoryConfigurationByName = positionHistoryConfigurationByName;
         this.screenManager = screenManager;
         this.mouseManager = mouseManager;
         this.overlay = overlay;
         this.uiAutomation = uiAutomation;
         this.activeAppFinder = activeAppFinder;
+        this.hintAppearanceAdjuster = new HintAppearanceAdjuster(configurationPath);
     }
 
     public void setModeController(ModeController modeController) {
@@ -115,6 +128,8 @@ public class HintManager implements ModeListener, MousePositionListener {
         long before = System.nanoTime();
         Set<HintMesh> warmed = new HashSet<>();
         for (Mode mode : modeMap.modes()) {
+            if (mode.hintAdjustmentTargetMode() != null)
+                continue;
             if (!isVisibleScreenHintMesh(mode.hintMesh()))
                 continue;
             for (Screen screen : screenManager.screens()) {
@@ -232,6 +247,41 @@ public class HintManager implements ModeListener, MousePositionListener {
             return;
         mouseManager.moveTo((int) lastSelectedHintPoint.x(),
                 (int) lastSelectedHintPoint.y());
+    }
+
+    public void startHintAdjustment() {
+        startHintAdjustment(currentMode == null ? null : currentMode.name());
+    }
+
+    private boolean startHintAdjustment(String targetModeName) {
+        boolean started = targetModeName != null &&
+                          hintAppearanceAdjuster.start(targetModeName, screenFilter,
+                                  hintMesh);
+        if (!started)
+            logger.warn("Hint appearance can only be adjusted while hints are visible");
+        return started;
+    }
+
+    public void adjustHintAppearance(Command.HintAdjustmentProperty property,
+                                     int direction) {
+        HintMesh adjusted = hintAppearanceAdjuster.adjust(hintMesh, property, direction);
+        if (adjusted == hintMesh)
+            return;
+        hintMesh = adjusted;
+        overlay.previewHintMesh(hintMesh, currentZoom);
+    }
+
+    public void lockHintAdjustment() {
+        hintAppearanceAdjuster.lock();
+    }
+
+    public void cancelHintAdjustment() {
+        HintMesh restored = hintAppearanceAdjuster.cancel(hintMesh);
+        if (restored == hintMesh)
+            return;
+        hintMesh = restored;
+        if (hintMesh != null)
+            overlay.previewHintMesh(hintMesh, currentZoom);
     }
 
     @Override
@@ -412,7 +462,13 @@ public class HintManager implements ModeListener, MousePositionListener {
                         newMode.zoom()),
                 new HintMeshState(newHintMesh, lastSelectedHintPoint));
         hintMesh = newHintMesh;
-        overlay.setHintMesh(hintMesh, newZoom);
+        boolean appearancePreview = newMode.hintAdjustmentTargetMode() != null &&
+                                    startHintAdjustment(
+                                            newMode.hintAdjustmentTargetMode());
+        if (appearancePreview)
+            overlay.previewHintMesh(hintMesh, newZoom);
+        else
+            overlay.setHintMesh(hintMesh, newZoom);
         if (hintMeshConfiguration.mouseMovement() ==
             HintMouseMovement.MOUSE_FOLLOWS_HINT_GRID_CENTER) {
             moveMouse(hintMeshCenter(hintMesh.hints(), hintMesh.selectedKeySequence()));
@@ -1284,6 +1340,10 @@ public class HintManager implements ModeListener, MousePositionListener {
      * Undo.
      */
     public void unselectHintKey() {
+        if (hintAppearanceAdjuster.active()) {
+            lastHintCommandSupercedesOtherCommands = true;
+            return;
+        }
         if (pendingUiHintQuery != null)
             // Let user perform an action on undo (e.g. switch mode) even when UI hint query is ongoing.
             return;
@@ -1329,6 +1389,10 @@ public class HintManager implements ModeListener, MousePositionListener {
     }
 
     public void selectHintKey(Key physicalKey, boolean shiftPressed) {
+        if (hintAppearanceAdjuster.active()) {
+            lastHintCommandSupercedesOtherCommands = true;
+            return;
+        }
         long inputNanos = System.nanoTime();
         if (pendingUiHintQuery != null) {
             lastHintCommandSupercedesOtherCommands = true;

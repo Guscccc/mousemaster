@@ -5,7 +5,6 @@ import mousemaster.Os;
 import io.qt.gui.QFont;
 import io.qt.gui.QFontDatabase;
 import io.qt.gui.QFontMetrics;
-import io.qt.gui.QPainterPath;
 import io.qt.widgets.QApplication;
 import mousemaster.FontStyle;
 import mousemaster.FontWeight;
@@ -59,34 +58,9 @@ public final class QtHintFont {
                                          });
     }
 
-    private static final Map<QFontMetrics, Map<String, QPainterPath>> textPathsByMetrics =
-            new IdentityHashMap<>();
-
-    /** The paths are only ever copied into a painter, so they can be freed outright; the metrics
-     *  are kept, rebuilding one re-initializes the GDI font engine. */
+    /** The metrics are kept because rebuilding one re-initializes the GDI font engine. */
     public static void clearCaches() {
-        for (Map<String, QPainterPath> pathsByText : textPathsByMetrics.values())
-            for (QPainterPath path : pathsByText.values())
-                path.dispose();
-        textPathsByMetrics.clear();
         tightBoundsByTextByMetrics.clear();
-    }
-
-    /** Adds the text's glyph outline to {@code path}, baseline origin at (x, y). Outlines are kept
-     *  at the origin and copied into place: ~90us to build one under the GDI font engine. Keyed by
-     *  the metrics, which are cached per font, unlike the QFont, which callers may resize. */
-    static void addTextPath(QPainterPath path, QFontMetrics metrics, QFont font, String text,
-                            int x, int y) {
-        QPainterPath glyphs =
-                textPathsByMetrics.computeIfAbsent(metrics, m -> new HashMap<>())
-                                  .computeIfAbsent(text, t -> {
-                                      QPainterPath origin = new QPainterPath();
-                                      origin.addText(0, 0, font, t);
-                                      return origin;
-                                  });
-        glyphs.translate(x, y);
-        path.addPath(glyphs);
-        glyphs.translate(-x, -y);
     }
 
     public static QFont qFont(String fontName, double fontSize, FontWeight fontWeight) {
@@ -199,7 +173,7 @@ public final class QtHintFont {
                                            QFontMetrics metrics,
                                            double screenScale) {
         return new QtFontStyle(
-                font, metrics,
+                font, metrics, font.key(), screenScale,
                 QtColorUtil.qColor(fs.hexColor(), fs.opacity()),
                 QtColorUtil.qColor(fs.outlineHexColor(), fs.outlineOpacity()),
                 (int) Math.round(fs.outlineThickness() * screenScale),

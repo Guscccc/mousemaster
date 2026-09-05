@@ -122,6 +122,16 @@ public class CommandRunner {
             case LaunchTargetPractice launchTargetPractice ->
                     launchTargetPractice(launchTargetPractice.benchmark());
 
+            case StartHintAdjustment startHintAdjustment ->
+                    hintManager.startHintAdjustment();
+            case AdjustHintAppearance adjustHintAppearance ->
+                    hintManager.adjustHintAppearance(adjustHintAppearance.property(),
+                            adjustHintAppearance.direction());
+            case LockHintAdjustment lockHintAdjustment ->
+                    hintManager.lockHintAdjustment();
+            case CancelHintAdjustment cancelHintAdjustment ->
+                    hintManager.cancelHintAdjustment();
+
             case MacroCommand(Macro macro, AliasResolution aliasResolution) ->
                     macroPlayer.submit(macro.resolve(aliasResolution));
 

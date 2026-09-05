@@ -61,6 +61,43 @@ class ComboWatcherEventIndexTest {
         return watcher;
     }
 
+    private ComboWatcher modeSwitchingWatcher(List<String> configurationLines,
+                                              List<Command> runCommands) {
+        Configuration configuration = ConfigurationParser.parse(configurationLines,
+                KeyboardLayout.keyboardLayout("00000409", null));
+        ModeMap modeMap = configuration.modeMap();
+        AtomicReference<ComboWatcher> watcherReference = new AtomicReference<>();
+        CommandRunner commandRunner = new CommandRunner(null, null, null, null) {
+            @Override
+            public boolean runningAtomicCommand() {
+                return false;
+            }
+
+            @Override
+            public void run(Command command, Key eventKey) {
+                runCommands.add(command);
+                if (command instanceof Command.SwitchMode switchMode)
+                    watcherReference.get().modeChanged(modeMap.get(switchMode.modeName()));
+            }
+        };
+        ComboWatcher watcher = new ComboWatcher(commandRunner, null,
+                () -> new App("test.exe"), () -> now[0], Set.of(), Set.of(), false,
+                modeMap, configuration.initiallySetVariables(), configuration.virtualKeys(),
+                configuration.initiallyPressedVirtualKeys());
+        watcherReference.set(watcher);
+        watcher.setModeListeners(List.of(new ModeListener() {
+            @Override
+            public void modeChanged(Mode ignored) {
+            }
+
+            @Override
+            public void modeTimedOut() {
+            }
+        }));
+        watcher.modeChanged(modeMap.get(Mode.IDLE_MODE_NAME));
+        return watcher;
+    }
+
     private PressKeyEventProcessingSet press(ComboWatcher watcher, String key) {
         now[0] = now[0].plusMillis(1);
         return watcher.keyEvent(new KeyEvent.PressKeyEvent(now[0], Key.ofName(key)));
@@ -100,6 +137,48 @@ class ComboWatcherEventIndexTest {
         ComboWatcher watcher = watcher("#{x}-0-1000 +a +b");
         assertTrue(press(watcher, "x").isIgnoredByLeadingWait());
         assertTrue(press(watcher, "a").isPartOfComboSequence());
+    }
+
+    @Test
+    void hintAdjustmentEnterIsNotReplayedAcrossModeBoundary() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = modeSwitchingWatcher(List.of(
+                "idle-mode.start-hint-adjustment=+enter",
+                "idle-mode.to.adjust-mode=+enter",
+                "adjust-mode.lock-hint-adjustment=+enter",
+                "adjust-mode.to.idle-mode=+enter"
+        ), runCommands);
+
+        press(watcher, "enter");
+
+        assertEquals(1, runCommands.stream()
+                .filter(Command.StartHintAdjustment.class::isInstance).count());
+        assertEquals(0, runCommands.stream()
+                .filter(Command.LockHintAdjustment.class::isInstance).count());
+
+        release(watcher, "enter");
+        press(watcher, "enter");
+
+        assertEquals(1, runCommands.stream()
+                .filter(Command.StartHintAdjustment.class::isInstance).count());
+        assertEquals(1, runCommands.stream()
+                .filter(Command.LockHintAdjustment.class::isInstance).count());
+    }
+
+    @Test
+    void bareWaitFiresWithoutAnotherKeyEvent() {
+        List<Command> runCommands = new ArrayList<>();
+        ComboWatcher watcher = watcher(
+                List.of("idle-mode.noop.test=#{*}-2000"), runCommands);
+
+        watcher.update(0);
+        now[0] = now[0].plusMillis(1999);
+        watcher.update(1.999);
+        assertTrue(runCommands.isEmpty());
+
+        now[0] = now[0].plusMillis(2);
+        watcher.update(0.002);
+        assertEquals(1, runCommands.size());
     }
 
     @Test

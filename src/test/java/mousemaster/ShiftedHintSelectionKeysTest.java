@@ -101,7 +101,7 @@ class ShiftedHintSelectionKeysTest {
     }
 
     @Test
-    void macConfigurationUsesTheFull96SymbolGridOnlyAtItsRetinaViewport()
+    void customConfigurationsUseTheFull96SymbolGrid()
             throws Exception {
         Configuration mac = ConfigurationParser.parse(
                 PropertiesReader.readPropertiesFile(Files.newBufferedReader(
@@ -130,9 +130,44 @@ class ShiftedHintSelectionKeysTest {
                 PropertiesReader.readPropertiesFile(Files.newBufferedReader(
                         Path.of("configuration/user-custom.properties"))),
                 KeyboardLayout.keyboardLayout("00000409", null));
-        assertEquals(List.of(), windows.modeMap().get("hint1-mode").hintMesh()
-                                            .keysByFilter().get(retinaViewport)
-                                            .shiftedSelectionKeys());
+        HintMeshConfiguration windowsHint =
+                windows.modeMap().get("hint1-mode").hintMesh();
+        ViewportFilter windowsViewport = new ViewportFilter.FixedViewportFilter(
+                new Viewport(2560, 1600, 1.5));
+        HintMeshKeys windowsKeys = windowsHint.keysByFilter()
+                                              .get(windowsViewport);
+        HintGridLayout windowsLayout =
+                ((HintMeshType.HintGrid) windowsHint.type())
+                        .layout(windowsViewport);
+        assertEquals(49, windowsKeys.selectionKeys().size());
+        assertEquals(47, windowsKeys.shiftedSelectionKeys().size());
+        assertEquals(96, windowsKeys.resolvedSelectionKeys().size());
+        assertEquals(12, windowsLayout.layoutRowCount());
+        assertEquals(8, windowsLayout.layoutColumnCount());
+        HintCellSizing.FixedCellSize windowsCellSize =
+                (HintCellSizing.FixedCellSize) windowsLayout.cellSizing();
+        int windowsColumnCount = (int) (2560 /
+                (windowsCellSize.cellWidth() * 1.5));
+        int windowsRowCount = (int) (1600 /
+                (windowsCellSize.cellHeight() * 1.5));
+        assertEquals(128, windowsColumnCount);
+        assertEquals(72, windowsRowCount);
+        assertEquals(96 * 96, windowsColumnCount * windowsRowCount);
+        assertTrue(windowsCellSize.cellHeight() >= windowsCellSize.cellWidth());
+        assertEquals(List.of(), windowsHint.keysByFilter()
+                                                .get(ANY_VIEWPORT_FILTER)
+                                                .shiftedSelectionKeys());
+        HintMeshConfiguration windowsRefinementHint =
+                windows.modeMap().get("hint2-mode").hintMesh();
+        HintMeshKeys windowsRefinementKeys =
+                windowsRefinementHint.keysByFilter().get(windowsViewport);
+        HintGridLayout windowsRefinementLayout =
+                ((HintMeshType.HintGrid) windowsRefinementHint.type())
+                        .layout(windowsViewport);
+        assertEquals(48, windowsRefinementKeys.selectionKeys().size());
+        assertEquals(List.of(), windowsRefinementKeys.shiftedSelectionKeys());
+        assertEquals(4, windowsRefinementLayout.layoutRowCount());
+        assertEquals(11, windowsRefinementLayout.layoutColumnCount());
     }
 
     @Test
