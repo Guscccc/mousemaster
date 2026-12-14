@@ -2,6 +2,8 @@ package mousemaster;
 
 import mousemaster.platform.ActiveAppFinder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -323,6 +325,69 @@ class ComboWatcherEventIndexTest {
                            .map(Command.LaunchTargetPractice.class::cast)
                            .toList();
         assertEquals(List.of(new Command.LaunchTargetPractice(false)), launches);
+    }
+
+    @Test
+    void doubleGSurvivesUpdatesBetweenTapsAndExpiresAfter400Millis() throws Exception {
+        Configuration configuration;
+        try (var reader = Files.newBufferedReader(Path.of("configuration/user-custom.properties"))) {
+            configuration = ConfigurationParser.parse(PropertiesReader.readPropertiesFile(reader),
+                    KeyboardLayout.keyboardLayout("00000409", null));
+        }
+        List<Command> commands = new ArrayList<>();
+        ComboWatcher watcher = watcher(configuration, commands);
+        watcher.modeChanged(configuration.modeMap().get("normal-mode"));
+
+        assertTrue(press(watcher, "g").mustBeEaten());
+        release(watcher, "g");
+        now[0] = now[0].plusMillis(401);
+        watcher.update(0.401);
+        assertTrue(press(watcher, "g").mustBeEaten());
+        release(watcher, "g");
+        assertFalse(commands.stream().anyMatch(Command.MacroCommand.class::isInstance));
+
+        now[0] = now[0].plusMillis(80);
+        watcher.update(0.080);
+        assertTrue(press(watcher, "g").mustBeEaten());
+        release(watcher, "g");
+        assertEquals(List.of("gotop"), commands.stream()
+                .filter(Command.MacroCommand.class::isInstance)
+                .map(Command.MacroCommand.class::cast)
+                .map(command -> command.macro().name())
+                .toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"user-custom.properties", "user-custom-macos.properties"})
+    void tabAndPBoostOnlyScrollingWhileBothAreHeld(String profile) throws Exception {
+        Configuration configuration = ConfigurationParser.parse(
+                PropertiesReader.readPropertiesFile(Files.newBufferedReader(
+                        Path.of("configuration", profile))),
+                KeyboardLayout.keyboardLayout("00000409", null));
+        ComboWatcher watcher = watcher(configuration, new ArrayList<>());
+        Mode normal = configuration.modeMap().get("normal-mode");
+        watcher.modeChanged(normal);
+
+        press(watcher, "j");
+        press(watcher, "tab");
+        Mode fast = watcher.getMutatedMode();
+        press(watcher, "p");
+        Mode fastest = watcher.getMutatedMode();
+        assertEquals(fast.mouse(), fastest.mouse());
+        VelocityConfiguration wheel = fast.wheel().velocity();
+        VelocityConfiguration boosted = fastest.wheel().velocity();
+        assertEquals(2 * wheel.initialVelocity(), boosted.initialVelocity());
+        assertEquals(2 * wheel.maxVelocity(), boosted.maxVelocity());
+        assertEquals(2 * wheel.acceleration(), boosted.acceleration());
+
+        release(watcher, "tab");
+        assertEquals(fast.wheel(), watcher.getMutatedMode().wheel());
+        press(watcher, "tab");
+        assertEquals(fastest.wheel(), watcher.getMutatedMode().wheel());
+        release(watcher, "p");
+        assertEquals(fast.wheel(), watcher.getMutatedMode().wheel());
+        release(watcher, "tab");
+        assertEquals(normal.wheel(), watcher.getMutatedMode().wheel());
     }
 
     @Test

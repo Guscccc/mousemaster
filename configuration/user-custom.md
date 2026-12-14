@@ -20,28 +20,18 @@
 - Click then deactivate with _b_.
 - Scroll vertically with _j_ (down) and _k_ (up).
 - Scroll horizontally with _h_ (left) and _l_ (right).
+- Tap _g_ twice within 400 ms to jump to the beginning of the active page or document. Press _Shift + G_ to jump to the end.
 - Jump forward (teleport) by holding _'_ while moving.
 - Slow down mouse and scroll movement by holding _capslock_ or _;_ while moving.
 - Super slow down mouse and scroll movement by holding _shift_ or _/_ while moving.
-- Accelerate mouse and scroll movement by holding _tab_, _p_, or _v_. _Ctrl_ shortcuts, _Alt + Tab_, _Win + Tab_, _Shift + Enter_, and _Win + Shift + S_ are passed through.
+- Accelerate mouse and scroll movement by holding _tab_, _p_, or _v_.
+- Hold _tab + p_ together to scroll twice as fast as either key alone. Release either key to return to fast scrolling.
+- _Ctrl_ shortcuts, _Alt + Tab_, _Win + Tab_, _Shift + Enter_, and _Win + Shift + S_ are passed through.
 
 ## Key remappings
 - Press _alt + ijkl_ to simulate the arrow keys.
 - Navigate back and forward using _t_ (back) and _y_ (forward). These keys send 
 _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the active application. 
-
-## Grid Mode (_g_ in normal mode)
-
-- Divide screen into a 2x2 grid, refining target area with each key press.
-- Move mouse to the middle of the targeted grid section.
-- Shrink the grid in one direction with _w_, _a_, _s_, _d_.
-- Go back to normal mode with _g_ or _esc_.
-
-## Window Mode (hold _shift_, press _g_, keep holding _shift_)
-
-- While still holding _shift_, move mouse to the active window's edges with direction keys.
-- While still holding _shift_, move mouse to the center of the active window with _g_.
-- Go back to normal mode by releasing _shift_.
 
 ## Hint Mode (_f_ in normal mode)
 
