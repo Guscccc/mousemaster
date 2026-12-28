@@ -43,7 +43,7 @@
 
   <!-- Row 2 -->
   <g transform="translate(28 130)"><rect class="key red" width="126" height="96"/><text class="phys" x="12" y="26">Tab</text><text class="func-small" x="12" y="52">Fast</text><text class="func-tiny" x="12" y="72">Mouse/Wheel</text><text class="alt" x="12" y="90">Alt/Win: switch</text></g>
-  <g transform="translate(160 130)"><rect class="key purple" width="96" height="96"/><text class="phys" x="12" y="28">Q</text><text class="func" x="12" y="62">Disable</text></g>
+  <g transform="translate(160 130)"><rect class="key purple" width="96" height="96"/><text class="phys" x="12" y="28">Q</text><text class="func-small" x="12" y="56">Record</text><text class="func-tiny" x="12" y="78">Macro</text></g>
   <g transform="translate(262 130)"><rect class="key blue" width="96" height="96"/><text class="phys" x="12" y="26">W</text><text class="func-small" x="12" y="52">Mouse</text><text class="func-tiny" x="12" y="72">Up</text></g>
   <g transform="translate(364 130)"><rect class="key purple" width="96" height="96"/><text class="phys" x="12" y="26">E</text><text class="func-small" x="12" y="52">Enable</text><text class="func-tiny" x="12" y="72">Exit</text><text class="alt" x="12" y="90">with Alt</text></g>
   <g transform="translate(466 130)"><rect class="key dark" width="96" height="96"/><text class="phys-dark" x="12" y="28">R</text></g>
@@ -58,7 +58,7 @@
   <g transform="translate(1384 130)"><rect class="key dark" width="164" height="96"/><text class="phys-dark" x="12" y="28">\</text><text class="phys-dark" x="12" y="68">|</text></g>
 
   <!-- Row 3 -->
-  <g transform="translate(28 234)"><rect class="key purple" width="144" height="96"/><text class="phys" x="12" y="26">Caps Lock</text><text class="func-small" x="12" y="52">Slow</text><text class="func-tiny" x="12" y="72">Enable/Exit</text><text class="alt" x="12" y="90">with Alt</text></g>
+  <g transform="translate(28 234)"><rect class="key purple" width="144" height="96"/><text class="phys" x="12" y="26">Caps Lock</text><text class="func-small" x="12" y="52">Slow</text><text class="func-tiny" x="12" y="72">Practice</text><text class="alt" x="12" y="90">with Alt</text></g>
   <g transform="translate(178 234)"><rect class="key blue" width="96" height="96"/><text class="phys" x="12" y="26">A</text><text class="func-small" x="12" y="52">Mouse</text><text class="func-tiny" x="12" y="72">Left</text></g>
   <g transform="translate(280 234)"><rect class="key blue" width="96" height="96"/><text class="phys" x="12" y="26">S</text><text class="func-small" x="12" y="52">Mouse</text><text class="func-tiny" x="12" y="72">Down</text></g>
   <g transform="translate(382 234)"><rect class="key blue" width="96" height="96"/><text class="phys" x="12" y="26">D</text><text class="func-small" x="12" y="52">Mouse</text><text class="func-tiny" x="12" y="72">Right</text></g>
@@ -73,7 +73,7 @@
   <g transform="translate(1300 234)"><rect class="key dark" width="248" height="96"/><text class="phys-dark" x="12" y="28">Enter</text></g>
 
   <!-- Row 4 -->
-  <g transform="translate(28 338)"><rect class="key red" width="170" height="96"/><text class="phys" x="12" y="26">Shift</text><text class="func-small" x="12" y="52">Super</text><text class="func-tiny" x="12" y="72">Slow</text><text class="alt" x="12" y="90">+G end</text></g>
+  <g transform="translate(28 338)"><rect class="key green" width="170" height="96"/><text class="phys" x="12" y="26">Shift</text><text class="func-small" x="12" y="52">Shortcuts</text><text class="func-tiny" x="12" y="76">+M Shift-click</text></g>
   <g transform="translate(204 338)"><rect class="key dark" width="96" height="96"/><text class="phys-dark" x="12" y="28">Z</text></g>
   <g transform="translate(306 338)"><rect class="key dark" width="96" height="96"/><text class="phys-dark" x="12" y="28">X</text></g>
   <g transform="translate(408 338)"><rect class="key yellow" width="96" height="96"/><text class="phys" x="12" y="28">C</text><text class="func-small" x="12" y="60">Screen</text><text class="func-tiny" x="12" y="80">Select</text></g>
@@ -84,7 +84,7 @@
   <g transform="translate(918 338)"><rect class="key green" width="96" height="96"/><text class="phys" x="12" y="26">,</text><text class="func-small" x="12" y="52">Click</text><text class="func-tiny" x="12" y="72">Middle</text></g>
   <g transform="translate(1020 338)"><rect class="key green" width="96" height="96"/><text class="phys" x="12" y="26">.</text><text class="func-small" x="12" y="52">Click</text><text class="func-tiny" x="12" y="72">Right</text></g>
   <g transform="translate(1122 338)"><rect class="key red" width="96" height="96"/><text class="phys" x="12" y="28">/</text><text class="func-small" x="12" y="60">Super</text><text class="func-tiny" x="12" y="80">Slow</text></g>
-  <g transform="translate(1224 338)"><rect class="key red" width="324" height="96"/><text class="phys" x="12" y="26">Shift</text><text class="func-small" x="12" y="52">Super</text><text class="func-tiny" x="12" y="72">Slow</text><text class="alt" x="12" y="90">+G end</text></g>
+  <g transform="translate(1224 338)"><rect class="key green" width="324" height="96"/><text class="phys" x="12" y="26">Shift</text><text class="func-small" x="12" y="52">Shortcuts</text><text class="func-tiny" x="12" y="76">+M Shift-click</text></g>
 
   <!-- Row 5 -->
   <g transform="translate(28 442)"><rect class="key green" width="116" height="96"/><text class="phys" x="12" y="26">Ctrl</text><text class="func-small" x="12" y="52">Ctrl</text><text class="func-tiny" x="12" y="72">Click</text></g>

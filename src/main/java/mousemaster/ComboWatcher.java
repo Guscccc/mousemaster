@@ -1518,8 +1518,17 @@ public class ComboWatcher {
                     Map<String, Key> outputNegatedMap = new HashMap<>();
                     Map<String, List<Key>> outputAliasMap = new HashMap<>();
                     for (String aliasName : usedAliases) {
+                        List<Key> comboKeys = resolution.keysByAlias().get(aliasName);
+                        // An explicit alias remap translates the triggering moves.
+                        // Including other held members would press them again and
+                        // release them as soon as the first key comes up.
+                        if (macro.aliasRemapByAliasName().containsKey(aliasName) &&
+                            comboKeys != null && !comboKeys.isEmpty()) {
+                            outputAliasMap.put(aliasName, comboKeys);
+                            continue;
+                        }
                         List<Key> allKeys = macro.outputAliasAllKeys().get(aliasName);
-                        // Pressed keys first, then combo-resolved keys.
+                        // A modifier group can still refer to every held side.
                         Set<Key> merged = new LinkedHashSet<>();
                         if (allKeys != null) {
                             for (Key k : allKeys) {
@@ -1527,7 +1536,6 @@ public class ComboWatcher {
                                     merged.add(k);
                             }
                         }
-                        List<Key> comboKeys = resolution.keysByAlias().get(aliasName);
                         if (comboKeys != null)
                             merged.addAll(comboKeys);
                         if (!merged.isEmpty())

@@ -104,6 +104,27 @@ public class ModeController {
         }
     }
 
+    void start(ModeController previous) {
+        if (previous == null) {
+            switchMode(Mode.IDLE_MODE_NAME);
+            return;
+        }
+        // Only resume persistent modes. A temporary mode (e.g. jump or Alt+Tab)
+        // can depend on an earlier press or hint selection that no longer exists.
+        for (Mode oldMode : previous.modeHistoryStack) {
+            Mode replacement = modeMap.get(oldMode.name());
+            if (replacement != null && replacement.pushModeToHistoryStack())
+                modeHistoryStack.addLast(replacement);
+        }
+        Mode resume = modeMap.get(previous.currentModeName());
+        if (resume == null || (!resume.name().equals(Mode.IDLE_MODE_NAME) &&
+                               !resume.pushModeToHistoryStack()))
+            resume = modeHistoryStack.peek();
+        if (previous.currentModeCursorHidden)
+            previous.mouseManager.showCursor();
+        switchMode(resume == null ? Mode.IDLE_MODE_NAME : resume.name());
+    }
+
     public void switchMode(String newModeName) {
         keyboardState.pollHadUnhandledKeyPressInCurrentMode();
         Mode oldMode = currentMode;

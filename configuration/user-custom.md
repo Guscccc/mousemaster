@@ -12,10 +12,20 @@
 
 ![User custom key map](user-custom-keymap.svg)
 
+## Windows shortcuts
+
+Shift, Ctrl and the Windows key reach the active app immediately. In modes with Alt bindings,
+Mousemaster waits for the next key or mouse action before sending Alt to Windows. Hold either
+Alt and press I, J, K or L for plain arrow keys. Keep holding Alt and press Tab or click to
+use the native shortcut. Tapping Alt on its own still activates the app's menu.
+
+Other shortcuts such as Ctrl+C, Shift+Tab, Ctrl+Shift+T and Alt+D pass through. Explicit bindings
+such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+I/J/K/L and the @ macro commands take priority.
+
 ## Normal Mode (hold _alt_ then press _e_)
 
 - Press mouse buttons with _m_ (left button), _,_ (middle button), _._ (right button).
-- Hold _shift_ or _ctrl_ while pressing _m_ for shifted or ctrl left-clicks.
+- Hold _shift_, _ctrl_ or both while pressing _m_ for a modified left click. Hold _m_ to drag.
 - Toggle left mouse button with _n_.
 - Click then deactivate with _b_.
 - Scroll vertically with _j_ (down) and _k_ (up).
@@ -23,10 +33,9 @@
 - Tap _g_ twice within 400 ms to jump to the beginning of the active page or document. Press _Shift + G_ to jump to the end.
 - Jump forward (teleport) by holding _'_ while moving.
 - Slow down mouse and scroll movement by holding _capslock_ or _;_ while moving.
-- Super slow down mouse and scroll movement by holding _shift_ or _/_ while moving.
+- Hold _/_ for extra-slow movement and scrolling.
 - Accelerate mouse and scroll movement by holding _tab_, _p_, or _v_.
 - Hold _tab + p_ together to scroll twice as fast as either key alone. Release either key to return to fast scrolling.
-- _Ctrl_ shortcuts, _Alt + Tab_, _Win + Tab_, _Shift + Enter_, and _Win + Shift + S_ are passed through.
 
 ## Key remappings
 - Press _alt + ijkl_ to simulate the arrow keys.
@@ -38,6 +47,7 @@ _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the
 - Display labels on the screen for direct mouse warping.
 - Similar to Vimium-like browser extensions, but applicable to the entire screen.
 - Trigger a second hint pass with a smaller hint grid centered around the mouse by holding _ctrl_ while selecting a hint.
+- Hold _shift_ to select uppercase hint labels.
 - Undo an accidental key press with _backspace_.
 - A balance between hint size, number and screen space is crucial and can be configured: see `hint.font-size`, `hint.grid-max-column-count`, and `hint.grid-cell-width` in [user-custom.properties](user-custom.properties).
 - Go back to normal mode with _esc_ or _backspace_.

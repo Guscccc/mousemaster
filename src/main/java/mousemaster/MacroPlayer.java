@@ -111,6 +111,10 @@ public class MacroPlayer {
         return macroInProgress != null;
     }
 
+    boolean hasPendingMoves() {
+        return macroInProgress != null || !macrosToExecute.isEmpty();
+    }
+
     public void breakMacro() {
         if (!keysPressedByMacro.isEmpty()) {
             List<ResolvedMacroMove> releases = new ArrayList<>();

@@ -3,28 +3,18 @@ package mousemaster;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Path;
+import java.util.List;
 
 public class Mousemaster {
 
     private static final Logger logger = LoggerFactory.getLogger(Mousemaster.class);
     private final Path configurationPath;
     private final Platform platform;
-    private final WatchService watchService;
-    private final Set<Path> watchedConfigurationPaths;
-    private Configuration configuration;
-    private MouseManager mouseManager;
-    private CommandRunner commandRunner;
-    private ComboWatcher comboWatcher;
-    private MacroPlayer macroPlayer;
-    private KeyboardManager keyboardManager;
-    private IndicatorManager indicatorManager;
-    private ZoomManager zoomManager;
-    private ModeController modeController;
+    private final ConfigurationWatcher configurationWatcher;
+    private volatile InputState input;
+    private InputState pendingInput;
     private List<String> configurationProperties;
     private KeyboardLayout activeKeyboardLayout;
     private KeyboardLayout forcedActiveKeyboardLayout;
@@ -44,37 +34,23 @@ public class Mousemaster {
         platform.setRuntimeMacroManager(runtimeMacroManager);
         platform.setLeftButtonPressListener(
                 TargetPracticeApplication::leftButtonPressedFromMousemaster);
-        this.activeKeyboardLayout = platform.activeKeyboardLayout();
         QtManager.initialize();
-        loadConfiguration(true);
-        watchService = FileSystems.getDefault().newWatchService();
-        Path absoluteConfigurationPath = configurationPath.toAbsolutePath().normalize();
-        Set<Path> configurationPaths = new LinkedHashSet<>();
-        configurationPaths.add(absoluteConfigurationPath);
-        // A configuration symlink is convenient for keeping the user's file outside the
-        // runtime directory. Edits happen in the target's directory, though, so watching only
-        // the symlink's parent misses them.
+        configurationWatcher = new ConfigurationWatcher(configurationPath);
         try {
-            configurationPaths.add(absoluteConfigurationPath.toRealPath());
+            loadConfiguration(configurationWatcher.read(), platform.activeKeyboardLayout());
         }
-        catch (IOException e) {
-            logger.debug("Unable to resolve configuration path " + absoluteConfigurationPath, e);
+        catch (IOException | RuntimeException e) {
+            configurationWatcher.close();
+            throw e;
         }
-        watchedConfigurationPaths = Set.copyOf(configurationPaths);
-        Set<Path> configurationDirectories = new LinkedHashSet<>();
-        for (Path path : configurationPaths)
-            configurationDirectories.add(path.getParent());
-        for (Path parent : configurationDirectories)
-            parent.register(watchService,
-                    StandardWatchEventKinds.ENTRY_CREATE,
-                    StandardWatchEventKinds.ENTRY_MODIFY,
-                    StandardWatchEventKinds.ENTRY_DELETE);
     }
 
-    public void run() throws InterruptedException {
-        long previousIterationBeginTime = System.nanoTime();
-        while (true)
-            previousIterationBeginTime = runLoopIteration(previousIterationBeginTime);
+    public void run() throws InterruptedException, IOException {
+        try (configurationWatcher) {
+            long previousIterationBeginTime = System.nanoTime();
+            while (true)
+                previousIterationBeginTime = runLoopIteration(previousIterationBeginTime);
+        }
     }
 
     private long runLoopIteration(long previousIterationBeginTime)
@@ -87,7 +63,7 @@ public class Mousemaster {
             boolean traceEnabled = logger.isTraceEnabled();
             long timeBeforeOp = traceEnabled ? iterationBeginTime : 0;
             long pumpEventsNanos = 0;
-            updateConfiguration();
+            updateConfiguration(iterationBeginTime);
             long timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long updateConfigurationDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -95,7 +71,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            updateActiveKeyboardLayout(delta);
+            updateActiveKeyboardLayout();
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long updateActiveKeyboardLayoutDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -117,7 +93,10 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            platform.runInputStateUpdate(() -> modeController.update(delta));
+            platform.runInputStateUpdate(() -> {
+                applyPendingConfiguration();
+                input.modeController.update(delta);
+            });
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long modeControllerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -125,7 +104,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            platform.runInputStateUpdate(() -> mouseManager.update(delta));
+            platform.runInputStateUpdate(() -> input.mouseManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long mouseControllerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -133,7 +112,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            platform.runInputStateUpdate(() -> keyboardManager.update(delta));
+            platform.runInputStateUpdate(() -> input.keyboardManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long keyboardManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -141,7 +120,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            platform.runInputStateUpdate(() -> indicatorManager.update(delta));
+            platform.runInputStateUpdate(() -> input.indicatorManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long indicatorManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -149,7 +128,7 @@ public class Mousemaster {
             timeBeforeOp = traceEnabled ? System.nanoTime() : 0;
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
-            platform.runInputStateUpdate(() -> zoomManager.update(delta));
+            platform.runInputStateUpdate(() -> input.zoomManager.update(delta));
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long zoomManagerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -158,11 +137,11 @@ public class Mousemaster {
             if (traceEnabled)
                 pumpEventsNanos += timeBeforeOp - timeAfterOp;
             platform.runInputStateUpdate(() -> {
-                macroPlayer.update(delta);
+                input.macroPlayer.update(delta);
                 runtimeMacroManager.update(delta, platform::replayRuntimeMacroInput);
             });
             runtimeMacroManager.flushPersistence();
-            runtimeDiagnostics.update(modeController.currentModeName());
+            runtimeDiagnostics.update(input.modeController.currentModeName());
             timeAfterOp = traceEnabled ? System.nanoTime() : 0;
             long macroPlayerDuration = traceEnabled ?
                     (long) ((timeAfterOp - timeBeforeOp) / 1e6) : 0;
@@ -187,66 +166,45 @@ public class Mousemaster {
         }
     }
 
-    private void updateActiveKeyboardLayout(double delta) {
+    private void updateActiveKeyboardLayout() {
         if (forcedActiveKeyboardLayout != null)
             return;
-        KeyboardLayout newActiveKeyboardLayout = platform.activeKeyboardLayout();
-        if (!newActiveKeyboardLayout.equals(activeKeyboardLayout)) {
-            activeKeyboardLayout = newActiveKeyboardLayout;
-            tryLoadConfiguration(false);
-        }
-    }
-
-    private void updateConfiguration() {
-        boolean changed = false;
-        boolean deleted = false;
-        for (WatchKey key; (key = watchService.poll()) != null; ) {
-            for (WatchEvent<?> event : key.pollEvents()) {
-                Path path = (Path) event.context();
-                Path changedPath = ((Path) key.watchable()).resolve(path)
-                        .toAbsolutePath().normalize();
-                if (!watchedConfigurationPaths.contains(changedPath))
-                    continue;
-                if (event.kind().equals(StandardWatchEventKinds.ENTRY_DELETE))
-                    deleted = true;
-                else
-                    changed = true;
-            }
-            key.reset();
-        }
-        if (changed) {
-            logger.info("Configuration file " + configurationPath + " has changed");
-            tryLoadConfiguration(true);
-        }
-        else if (deleted)
-            logger.info("Configuration file " + configurationPath + " was deleted");
-    }
-
-    private void tryLoadConfiguration(boolean reReadFile) {
+        KeyboardLayout layout = platform.activeKeyboardLayout();
+        if (layout.equals(activeKeyboardLayout))
+            return;
         try {
-            loadConfiguration(reReadFile);
-        } catch (Exception e) {
-            logger.error(
-                    "Unable to load configuration file " + configurationPath, e);
+            loadConfiguration(configurationProperties, layout);
+        }
+        catch (RuntimeException e) {
+            // Do not parse the same unsupported layout on every input tick.
+            activeKeyboardLayout = layout;
+            logger.error("Unable to load configuration for keyboard layout " + layout, e);
         }
     }
 
-    private void loadConfiguration(boolean readFile) throws IOException {
-        boolean reload = configuration != null;
-        if (readFile) {
-            try (BufferedReader reader = Files.newBufferedReader(configurationPath,
-                    StandardCharsets.UTF_8)) {
-                configurationProperties = PropertiesReader.readPropertiesFile(reader);
-            }
+    private void updateConfiguration(long now) {
+        try {
+            List<String> properties = configurationWatcher.poll(now);
+            if (properties == null || properties.equals(configurationProperties))
+                return;
+            logger.info("Configuration file " + configurationPath + " has changed");
+            loadConfiguration(properties, platform.activeKeyboardLayout());
         }
-        configuration =
-                ConfigurationParser.parse(configurationProperties, activeKeyboardLayout);
-        // User can override the layout. When active layout is dvorak, Windows HKL only
-        // gives the language identifier, which is 0409. But it is missing the other part
-        // of the layout identifier (00010409).
+        catch (IOException | RuntimeException e) {
+            logger.error("Unable to load configuration file " + configurationPath, e);
+        }
+    }
+
+    private void loadConfiguration(List<String> properties, KeyboardLayout layout) {
+        Configuration configuration = ConfigurationParser.parse(properties, layout);
+        KeyboardLayout effectiveLayout = configuration.forcedActiveKeyboardLayout() == null
+                ? layout : configuration.forcedActiveKeyboardLayout();
+        InputState next = new InputState(platform, runtimeMacroManager, configurationPath,
+                configuration, effectiveLayout);
+        // Keep the last valid properties available for layout changes after a bad edit.
+        configurationProperties = properties;
         forcedActiveKeyboardLayout = configuration.forcedActiveKeyboardLayout();
-        if (forcedActiveKeyboardLayout != null)
-            activeKeyboardLayout = forcedActiveKeyboardLayout;
+        activeKeyboardLayout = effectiveLayout;
         if (configuration.logLevel() != null)
             MousemasterApplication.setLogLevel(configuration.logLevel());
         MousemasterApplication.setModeColumnWidth(
@@ -267,94 +225,38 @@ public class Mousemaster {
             platform.console().hide();
         else
             platform.console().show();
-        logger.info((reload ? "Reloaded" : "Loaded") + " configuration " +
-                    (readFile ? "file " + configurationPath + " " : "") +
-                    "with active keyboard layout " + activeKeyboardLayout);
-        if (reload)
-            platform.deferInputStateUpdate(this::applyConfiguration);
+        if (input != null)
+            platform.deferInputStateUpdate(() -> pendingInput = next);
         else
-            platform.runInputStateUpdate(this::applyConfiguration);
+            platform.runInputStateUpdate(() -> activate(next));
     }
 
-    private void applyConfiguration() {
-        ScreenManager screenManager = new ScreenManager(platform.screens());
-        mouseManager = new MouseManager(screenManager, platform.mouse());
-        MouseState mouseState = new MouseState(mouseManager);
-        GridManager gridManager = new GridManager(screenManager, mouseManager, platform.overlay());
-        HintManager hintManager =
-                new HintManager(configuration.positionHistoryConfigurationByName(),
-                        screenManager, mouseManager, platform.overlay(),
-                        platform.uiAutomation(), platform.activeAppFinder(),
-                        configurationPath);
-        hintManager.setHintSelectionListener((x, y) -> {
-            runtimeMacroManager.hintSelected(x, y);
-            TargetPracticeApplication.hintSelectedFromMousemaster(x, y);
-        });
-        hintManager.setHintInputListener(
-                TargetPracticeApplication::hintInputFromMousemaster);
-        commandRunner = new CommandRunner(mouseManager, gridManager, hintManager,
-                runtimeMacroManager, configuration.targetPractice());
-        commandRunner.setInputStateUpdater(platform::runInputStateUpdate);
-        Set<Key> unpressedComboPreconditionKeys = new HashSet<>();
-        Set<Key> pressedComboPreconditionKeys = new HashSet<>();
-        for (Mode mode : configuration.modeMap().modes()) {
-            for (Combo combo : mode.comboMap().commandsByCombo().keySet()) {
-                unpressedComboPreconditionKeys.addAll(combo.precondition()
-                                                           .keyPrecondition()
-                                                           .unpressedKeySet()
-                                                           .stream()
-                                                           .toList());
-                pressedComboPreconditionKeys.addAll(combo.precondition()
-                                                         .keyPrecondition()
-                                                         .pressedKeyPrecondition()
-                                                         .allKeys());
-            }
+    private void applyPendingConfiguration() {
+        if (pendingInput == null || !input.canReload())
+            return;
+        InputState next = pendingInput;
+        pendingInput = null;
+        try {
+            activate(next);
         }
-        comboWatcher =
-                new ComboWatcher(commandRunner, hintManager, platform.activeAppFinder(),
-                        platform.clock(),
-                        unpressedComboPreconditionKeys,
-                        pressedComboPreconditionKeys, configuration.logRedactKeys(),
-                        configuration.modeMap(), configuration.initiallySetVariables(),
-                        configuration.virtualKeys(), configuration.initiallyPressedVirtualKeys());
-        runtimeMacroManager.setRecordingStateListener(comboWatcher::setMacroRecording);
-        runtimeMacroManager.setReplayingStateListener(comboWatcher::setMacroReplaying);
-        keyboardManager = new KeyboardManager(comboWatcher, hintManager,
-                platform.keyRegurgitator());
-        macroPlayer = new MacroPlayer(platform.clock(), comboWatcher, keyboardManager, platform.keyboard());
-        keyboardManager.setMacroPlayer(macroPlayer);
-        KeyboardState keyboardState = new KeyboardState(keyboardManager);
-        indicatorManager = new IndicatorManager(platform.overlay(), mouseState,
-                keyboardState, runtimeMacroManager);
-        zoomManager = new ZoomManager(screenManager, hintManager, platform.overlay());
-        // ComboWatcher is the sole broadcaster to ModeListeners: it broadcasts
-        // on mode switch (delegated from ModeController) and on mode mutation.
-        // ZoomManager must be notified after HintManager because it calls
-        // lastSelectedHintPoint() which is updated by HintManager#modeChanged.
-        comboWatcher.setModeListeners(
-                List.of(platform, mouseManager, indicatorManager, gridManager,
-                        runtimeMacroManager, hintManager, zoomManager));
-        modeController =
-                new ModeController(configuration.modeMap(), mouseManager, mouseState,
-                        keyboardState,
-                        hintManager,
-                        comboWatcher);
-        commandRunner.setModeController(modeController);
-        commandRunner.setMacroPlayer(macroPlayer);
-        hintManager.setModeController(modeController);
-        modeController.switchMode(Mode.IDLE_MODE_NAME);
-        platform.setPassThroughShortcutModifiers(
-                configuration.passThroughShortcutModifiers());
-        platform.reset(mouseManager, keyboardManager,
-                configuration.modeMap(),
-                zoomManager,
-                List.of(mouseManager, gridManager, hintManager, screenManager,
-                        zoomManager), activeKeyboardLayout, configuration.inputCapture());
+        catch (RuntimeException e) {
+            logger.error("Unable to apply configuration file " + configurationPath, e);
+        }
+    }
+
+    private void activate(InputState next) {
+        boolean reload = input != null;
+        next.activate(input);
+        input = next;
+        logger.info((reload ? "Reloaded" : "Loaded") + " configuration file " +
+                    configurationPath + " with active keyboard layout " + next.activeKeyboardLayout);
         if (preWarmHints) {
-            logger.info("Pre-warming hint overlays");
-            hintManager.preWarmHintMeshes(configuration.modeMap());
+            // Building a dense hint grid on the Windows hook thread can starve input.
+            if (reload)
+                QtManager.runLater(next::preWarmHints);
+            else
+                next.preWarmHints();
         }
         logger.info("Mousemaster is ready");
     }
-
 }

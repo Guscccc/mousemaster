@@ -539,6 +539,8 @@ public class ConfigurationParser {
                         "Definition of mode " + modeNameReference + " is missing");
         }
         ModeBuilder idleMode = modeByName.get(Mode.IDLE_MODE_NAME);
+        if (idleMode == null)
+            throw new IllegalArgumentException("Definition of mode " + Mode.IDLE_MODE_NAME + " is missing");
         // Default stop-commands-from-previous-mode for idle mode is true.
         if (idleMode.stopCommandsFromPreviousMode.builder.get() == null)
             idleMode.stopCommandsFromPreviousMode.builder.set(true);

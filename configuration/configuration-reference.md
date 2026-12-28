@@ -198,6 +198,10 @@ hint2-2-mode.to.previous-mode-from-history-stack=+rightalt -rightalt
 - If `push-mode-to-history-stack` is true for a mode, the mode will be added to the mode
   history as soon as the current mode is switched to that mode.
 - The last mode added to the history stack can be referred to in a mode switch (`to`) command with `previous-mode-from-history-stack`.
+- When you save the configuration, Mousemaster waits for held keys, simulated mouse buttons and macro
+  playback to finish. It keeps the current mode if it is `idle-mode` or still has `push-mode-to-history-stack=true`.
+  Otherwise it returns to the most recent mode still enabled for history, falling back to `idle-mode`.
+  A configuration that fails to parse leaves the previous configuration active.
 
 ### Mode timeout (deprecated)
 

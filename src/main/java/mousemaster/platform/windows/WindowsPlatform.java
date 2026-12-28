@@ -102,7 +102,7 @@ public class WindowsPlatform implements Platform {
     }
     private final List<ReentrantKeyEvent> reentrantKeyEvents = new ArrayList<>();
     private Set<Key> extendedKeys = new HashSet<>();
-    private final Set<Key> keysPressedInHook = new HashSet<>();
+    private final WindowsReleaseChecks releaseChecks = new WindowsReleaseChecks();
     private final Map<Key, Long> injectedUnhandledKeys = new HashMap<>();
     private Mode currentMode;
     private double stuckKeyCheckTimer;
@@ -356,10 +356,13 @@ public class WindowsPlatform implements Platform {
         if (!newHintMeshConfigurations.equals(oldHintMeshConfigurations))
             overlay.preWarmFontsAndWindows(newHintMeshConfigurations);
         this.modeMap = newModeMap;
-        WinDef.POINT mousePosition = mouse.findMousePosition();
-        mousePositionListeners.forEach(
-                mousePositionListener -> mousePositionListener.mouseMoved(mousePosition.x,
-                        mousePosition.y));
+        // The desktop can be locked during a reload. A missing cursor position
+        // must not abort the swap after the hook has accepted the new controllers.
+        WinDef.POINT mousePosition = mouse.tryFindMousePosition();
+        lastMousePosition = mousePosition;
+        if (mousePosition != null)
+            mousePositionListeners.forEach(
+                    listener -> listener.mouseMoved(mousePosition.x, mousePosition.y));
         overlay.setMessagePump(this::pumpEvents);
         if (keyboardHookCallback == null)
             installHooks();
@@ -490,7 +493,7 @@ public class WindowsPlatform implements Platform {
                 case RuntimeMacroManager.KeyInput(Key key, boolean press) -> {
                     KeyEvent event = press ? new PressKeyEvent(clock.now(), key) :
                             new ReleaseKeyEvent(clock.now(), key);
-                    if (!processKeyEvent(event, 0, false))
+                    if (!processKeyEvent(event, 0, false, false))
                         keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(key, press,
                                 MacroMoveDestination.OS)), false);
                 }
@@ -717,33 +720,25 @@ public class WindowsPlatform implements Platform {
                     keysThatDoNotSeemToBePressedAnymore);
             currentlyPressedNotEatenKeys.clear();
             keyboardManager.reset();
+            keyboard.altShortcuts.reset();
             mouseManager.reset();
         }
         stuckKeyCheckTimer += delta;
         if (stuckKeyCheckTimer >= 1) {
             stuckKeyCheckTimer = 0;
             KeyboardLayout layout = keyboard.activeKeyboardLayout;
-            for (WindowsVirtualKey virtualKey : WindowsVirtualKey.values()) {
-                short state  = User32.INSTANCE.GetAsyncKeyState(virtualKey.virtualKeyCode);
-                boolean pressedAccordingToOs = (state & 0x8000) != 0;
-                if (!pressedAccordingToOs)
+            // Only check releases that we actually intercepted. A remapper may be
+            // holding a key under a different scan code, including during Alt+Tab.
+            for (Key key : releaseChecks.takePending()) {
+                if (keyboardManager.isPressed(key) || currentlyPressedNotEatenKeys.containsKey(key))
                     continue;
-                Key key = layout.keyFromVirtualKey(virtualKey);
-                if (key != null && keysPressedInHook.contains(key) &&
-                    !currentlyPressedNotEatenKeys.containsKey(key)) {
-                    if (key.equals(Key.leftctrl) &&
-                        currentlyPressedNotEatenKeys.containsKey(Key.rightalt)) {
-                        logger.debug("Skipping stuck leftctrl injection " +
-                                     "while rightalt is held (AltGr active)");
-                        continue;
-                    }
-                    logger.warn("Stuck key detected: " + key +
-                                " is pressed according to GetAsyncKeyState" +
-                                " but not in currentlyPressedNotEatenKeys" +
-                                ", injecting release");
-                    keyboard.sendInputKeyRelease(
-                            virtualKey.virtualKeyCode,
-                            extendedKeys.contains(key));
+                if (key.equals(Key.leftctrl) && currentlyPressedNotEatenKeys.containsKey(Key.rightalt))
+                    continue; // AltGr's companion Ctrl.
+                WindowsVirtualKey virtualKey = layout.virtualKey(key);
+                if (virtualKey != null &&
+                    (User32.INSTANCE.GetAsyncKeyState(virtualKey.virtualKeyCode) & 0x8000) != 0) {
+                    logger.warn("Key still down after intercepted release: " + key);
+                    keyboard.sendInputKeyRelease(virtualKey.virtualKeyCode, extendedKeys.contains(key));
                 }
             }
         }
@@ -778,10 +773,21 @@ public class WindowsPlatform implements Platform {
         }
     }
 
+    // Remote desktop tools can set LLKHF_INJECTED on real user input, including
+    // VK_LMENU. Only our own SendInput events carry the Mousemaster signature.
+    static boolean bypassKeyboardManager(boolean injected, long extraInfo, boolean ignoreInjectedEvents) {
+        return injected && (ignoreInjectedEvents ||
+                extraInfo == WindowsKeyboardController.MOUSEMASTER_INJECTED_EVENT_SIGNATURE);
+    }
+
     private WinDef.LRESULT keyboardHookCallbackLocked(int nCode,
                                                        WinDef.WPARAM wParam,
                                                        WinUser.KBDLLHOOKSTRUCT info) {
         if (nCode >= 0) {
+                boolean injected = (info.flags & ExtendedUser32.LLKHF_INJECTED) != 0;
+                boolean bypass = bypassKeyboardManager(injected,
+                        info.dwExtraInfo == null ? 0 : info.dwExtraInfo.longValue(),
+                        ignoreInjectedEvents);
                 if (inKeyboardHookCallback) {
                     // Reentrant call: typically injected keys from regurgitation
                     // (SendInput triggers the hook synchronously).
@@ -791,33 +797,21 @@ public class WindowsPlatform implements Platform {
                                             WindowsVirtualKey.VK_LCONTROL.virtualKeyCode &&
                                             info.scanCode == 0x21d;
                     KeyEvent keyEvent = buildKeyEvent(info, wParam, altgrLeftctrl);
-                    boolean injected = (info.flags & ExtendedUser32.LLKHF_INJECTED) ==
-                                       ExtendedUser32.LLKHF_INJECTED;
                     logger.trace("Reentrant keyboard hook callback, skipping KeyboardManager: " +
                                 keyEventString(info, wParamString(wParam), keyEvent, injected, altgrLeftctrl));
                     keyboard.keyboardHookCallback(info, wParam, null,
-                            keyEvent, injected, altgrLeftctrl);
-                    if (injected && keyEvent != null) {
-                        if (keyboard.shouldSuppressExternalLeftalt(keyEvent, true)) {
-                            logger.trace("Suppressing external +leftalt (reentrant)");
-                            return new WinDef.LRESULT(1);
-                        }
+                            keyEvent, bypass, altgrLeftctrl);
+                    if (bypass && keyEvent != null)
                         trackNotEatenKey(keyEvent);
-                    }
-                    // Queue for deferred KeyboardManager state tracking, applying the
-                    // same filters as the normal path: skip injected events (already
-                    // acknowledged above), skip duplicate alt, skip unmapped keys.
-                    if (!injected &&
-                        !(info.vkCode == WindowsVirtualKey.VK_LMENU.virtualKeyCode &&
-                          (info.flags & 0b10000) == 0b10000) &&
-                        keyEvent != null) {
+                    // Defer operator input to keep KeyboardManager non-reentrant.
+                    if (!bypass && keyEvent != null) {
                         // If this is a repeat press for a key that was originally eaten,
                         // eat it here too. Otherwise CallNextHookEx would let it leak
                         // to the app (the reentrant handler cannot call processKeyEvent
                         // to decide, so we check the eaten state directly).
-                        boolean eaten = keyEvent.isPress() &&
-                            keysPressedInHook.contains(keyEvent.key()) &&
-                            !currentlyPressedNotEatenKeys.containsKey(keyEvent.key());
+                        boolean eaten = keyboard.altShortcuts.hidden(keyEvent.key()) ||
+                                (keyEvent.isPress() && keyboardManager.isPressedKeyEaten(keyEvent.key()) &&
+                                 !currentlyPressedNotEatenKeys.containsKey(keyEvent.key()));
                         reentrantKeyEvents.add(
                                 new ReentrantKeyEvent(keyEvent, info.flags, altgrLeftctrl, eaten));
                         if (eaten) {
@@ -848,33 +842,12 @@ public class WindowsPlatform implements Platform {
                                                     WindowsVirtualKey.VK_LCONTROL.virtualKeyCode &&
                                                     info.scanCode == 0x21d;
                             KeyEvent keyEvent = buildKeyEvent(info, wParam, altgrLeftctrl);
-                            boolean injected = (info.flags & ExtendedUser32.LLKHF_INJECTED) == ExtendedUser32.LLKHF_INJECTED;
-                            // mousemaster's own injected events (macros, regurgitation,
-                            // key repeat) are tagged with a dwExtraInfo signature. They
-                            // must never be fed back into combo/macro processing,
-                            // regardless of --ignore-injected-events: doing so would let
-                            // a macro's output re-trigger combos and corrupt MacroPlayer's
-                            // press/release bookkeeping.
-                            boolean mousemasterInjected = injected &&
-                                    info.dwExtraInfo != null &&
-                                    info.dwExtraInfo.longValue() ==
-                                    WindowsKeyboardController.MOUSEMASTER_INJECTED_EVENT_SIGNATURE;
                             logKeyEvent(info, wParamString, keyEvent, injected, altgrLeftctrl);
                             keyboard.keyboardHookCallback(info, wParam, wParamString,
-                                    keyEvent, injected, altgrLeftctrl);
-                            if (injected && (ignoreInjectedEvents || mousemasterInjected)) {
-                                if (keyEvent != null) {
-                                    if (keyboard.shouldSuppressExternalLeftalt(keyEvent, true)) {
-                                        logger.trace("Suppressing external +leftalt");
-                                        eaten = true;
-                                    }
-                                    else
-                                        trackNotEatenKey(keyEvent);
-                                }
-                            }
-                            else if (info.vkCode == WindowsVirtualKey.VK_LMENU.virtualKeyCode &&
-                                (info.flags & 0b10000) == 0b10000) {
-                                // 0b10000 means alt is pressed. This avoids getting two consecutive duplicate alt press,release events.
+                                    keyEvent, bypass, altgrLeftctrl);
+                            if (bypass) {
+                                if (keyEvent != null)
+                                    trackNotEatenKey(keyEvent);
                             }
                             else {
                                 if (keyEvent != null) {
@@ -886,8 +859,15 @@ public class WindowsPlatform implements Platform {
                                         eaten = true;
                                         break;
                                     }
+                                    var initialAlt = keyboard.altShortcuts.initialState(
+                                            keyEvent, keyboardManager, altgrLeftctrl);
                                     boolean processEaten = processKeyEvent(keyEvent,
-                                            info.flags, altgrLeftctrl);
+                                            info.flags, altgrLeftctrl, false);
+                                    eaten = keyboard.altShortcuts.handle(keyEvent, info, initialAlt, processEaten);
+                                    if (keyboard.altShortcuts.hidden(keyEvent.key()))
+                                        currentlyPressedNotEatenKeys.remove(keyEvent.key());
+                                    releaseChecks.record(altgrLeftctrl ? Key.leftctrl : keyEvent.key(),
+                                            keyEvent.isRelease(), processEaten && eaten);
                                     if (processEaten) {
                                         // Track if the real VK_RMENU press was eaten by the hook.
                                         // If it wasn't (hook timeout from slow rendering),
@@ -895,10 +875,8 @@ public class WindowsPlatform implements Platform {
                                         if (!altgrLeftctrl && keyEvent.isPress() &&
                                             keyEvent.key().equals(Key.rightalt))
                                             altgrRightaltPressEaten = true;
-                                        eaten = true;
                                     }
-                                    trackInjectedUnhandledKey(keyEvent, injected,
-                                            mousemasterInjected, processEaten);
+                                    trackInjectedUnhandledKey(keyEvent, injected, processEaten);
                                     if (runtimeMacroManager != null)
                                         runtimeMacroManager.physicalKeyEvent(keyEvent);
                                 }
@@ -912,28 +890,24 @@ public class WindowsPlatform implements Platform {
                     // triggered during replay will be queued and picked up by this loop.
                     while (!reentrantKeyEvents.isEmpty()) {
                         ReentrantKeyEvent reentrantKeyEvent = reentrantKeyEvents.remove(0);
-                        if (processKeyEvent(reentrantKeyEvent.keyEvent, reentrantKeyEvent.infoFlags, reentrantKeyEvent.altgrLeftctrl)
-                            && !reentrantKeyEvent.eaten)
+                        boolean consumed = processKeyEvent(reentrantKeyEvent.keyEvent, reentrantKeyEvent.infoFlags,
+                                reentrantKeyEvent.altgrLeftctrl, !reentrantKeyEvent.eaten);
+                        if (keyboard.altShortcuts.hidden(reentrantKeyEvent.keyEvent.key())) {
+                            keyboard.altShortcuts.handle(reentrantKeyEvent.keyEvent, null, null, consumed);
+                            currentlyPressedNotEatenKeys.remove(reentrantKeyEvent.keyEvent.key());
+                        }
+                        if (consumed && !reentrantKeyEvent.eaten)
                             logger.warn("Reentrant event would have been eaten but already passed through: " + reentrantKeyEvent.keyEvent);
                     }
                     if (eaten)
                         return new WinDef.LRESULT(1);
-                    WinDef.LRESULT result =
-                            ExtendedUser32.INSTANCE.CallNextHookEx(
-                                    keyboardHook, nCode, wParam, info);
-                    // Process reentrant events that arrived during CallNextHookEx.
-                    while (!reentrantKeyEvents.isEmpty()) {
-                        ReentrantKeyEvent reentrantKeyEvent = reentrantKeyEvents.remove(0);
-                        if (processKeyEvent(reentrantKeyEvent.keyEvent, reentrantKeyEvent.infoFlags, reentrantKeyEvent.altgrLeftctrl)
-                            && !reentrantKeyEvent.eaten)
-                            logger.warn("Reentrant event would have been eaten but already passed through: " + reentrantKeyEvent.keyEvent);
-                    }
-                    return result;
                 }
                 finally {
                     inKeyboardHookCallback = false;
                 }
         }
+        // Our input state is settled. A downstream hook (e.g. AutoHotkey) can
+        // send a replacement key here, which needs its own normal eat/pass decision.
         return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
     }
 
@@ -948,6 +922,7 @@ public class WindowsPlatform implements Platform {
     }
 
     private void trackNotEatenKey(KeyEvent keyEvent) {
+        releaseChecks.record(keyEvent.key(), keyEvent.isRelease(), false);
         if (keyEvent.isPress())
             currentlyPressedNotEatenKeys.computeIfAbsent(keyEvent.key(),
                     key -> new AtomicReference<>(0d)).set(0d);
@@ -956,12 +931,11 @@ public class WindowsPlatform implements Platform {
     }
 
     private void trackInjectedUnhandledKey(KeyEvent keyEvent, boolean injected,
-                                           boolean mousemasterInjected,
                                            boolean eventEaten) {
         if (keyEvent.isRelease()) {
             injectedUnhandledKeys.remove(keyEvent.key());
         }
-        else if (injected && !mousemasterInjected && !eventEaten &&
+        else if (injected && !eventEaten &&
                  keyboardManager.isPressedUnhandledKey(keyEvent.key())) {
             injectedUnhandledKeys.putIfAbsent(keyEvent.key(), System.nanoTime());
         }
@@ -1050,17 +1024,13 @@ public class WindowsPlatform implements Platform {
     /**
      * @return true if the event should be eaten.
      */
-    private boolean processKeyEvent(KeyEvent keyEvent, int infoFlags, boolean altgrLeftctrl) {
+    private boolean processKeyEvent(KeyEvent keyEvent, int infoFlags, boolean altgrLeftctrl,
+                                    boolean alreadyForwarded) {
         Key key = keyEvent.key();
         boolean release = keyEvent.isRelease();
-        if (!release) {
-            keysPressedInHook.add(key);
-            if (altgrLeftctrl)
-                keysPressedInHook.add(Key.leftctrl);
-        }
         boolean eventMustBeEaten = keyEvent(keyEvent, infoFlags);
         if (!release && altgrLeftctrl) {
-            altgrLeftctrlPressEaten = eventMustBeEaten;
+            altgrLeftctrlPressEaten = eventMustBeEaten && !alreadyForwarded;
         }
         else if (release && altgrLeftctrl) {
             if (eventMustBeEaten && !altgrLeftctrlPressEaten) {
@@ -1073,7 +1043,7 @@ public class WindowsPlatform implements Platform {
                             "the press was not eaten, passing through");
                 eventMustBeEaten = false;
             }
-            if (eventMustBeEaten)
+            if (eventMustBeEaten && !alreadyForwarded)
                 mustEatNextReleaseOfRightalt = true;
             altgrLeftctrlPressEaten = false;
         }
@@ -1089,6 +1059,10 @@ public class WindowsPlatform implements Platform {
             mustEatNextReleaseOfRightalt = false;
             altgrRightaltPressEaten = false;
         }
+        // A deferred event can turn out to match a binding after we have
+        // forwarded it. Only the actual hook decision controls OS key state.
+        if (alreadyForwarded)
+            trackNotEatenKey(keyEvent);
         return eventMustBeEaten;
     }
 
@@ -1126,28 +1100,32 @@ public class WindowsPlatform implements Platform {
             WinDef.POINT mousePosition = info.pt;
             latestMousePosition.set(encodeMousePosition(mousePosition.x,
                     mousePosition.y));
-            if (wParam.intValue() == 0x0201)
-                leftButtonPressListener.pressed(mousePosition.x, mousePosition.y,
-                        System.nanoTime());
-            boolean injected = (info.flags & ExtendedUser32.LLMHF_INJECTED) ==
-                               ExtendedUser32.LLMHF_INJECTED;
-            if (!injected) {
-                if (runtimeMacroManager != null)
-                    recordPhysicalMouseInput(wParam.intValue(), info.mouseData);
-                int WM_MOUSEMOVE = 0x0200;
-                if (wParam.intValue() != WM_MOUSEMOVE) {
-                    // This is racy, but regurgitating from the event loop (where
-                    // mousePositionQueue is consumed) is too late and a shift click
-                    // cannot be done if shift is the key being eaten.
-                    runInputStateUpdate(() -> {
-                        if (keyboardManager.pressingKeys()) {
-                            logger.info(
-                                    "Regurgitating pressed keys because physical mouse buttons are being used");
-                            keyboardManager.regurgitatePressedKeys();
-                        }
-                    });
+            int message = wParam.intValue();
+            boolean injected = (info.flags & ExtendedUser32.LLMHF_INJECTED) != 0;
+            boolean ownMouse = injected && info.dwExtraInfo != null &&
+                    info.dwExtraInfo.longValue() == WindowsMouseController.MOUSEMASTER_INJECTED_EVENT_SIGNATURE;
+            if (!injected && runtimeMacroManager != null)
+                recordPhysicalMouseInput(message, info.mouseData);
+            if (!ownMouse && message != 0x0200) { // WM_MOUSEMOVE
+                AtomicReference<WinUser.INPUT[]> chord = new AtomicReference<>();
+                runInputStateUpdate(() -> {
+                    if (!injected && keyboardManager.pressingKeys())
+                        keyboardManager.regurgitatePressedKeys();
+                    chord.set(keyboard.altShortcuts.mouseChord(message, info.mouseData));
+                });
+                // Sending from the input thread while this hook waits for it
+                // could deadlock. The replayed click will reach the listener once.
+                WinUser.INPUT[] batch = chord.get();
+                if (batch != null) {
+                    int sent = keyboard.sendInputs(batch);
+                    if (sent == batch.length)
+                        return new WinDef.LRESULT(1);
+                    runInputStateUpdate(() -> keyboard.altShortcuts.unsubmittedModifiers(batch, sent));
                 }
             }
+            if (message == 0x0201)
+                leftButtonPressListener.pressed(mousePosition.x, mousePosition.y,
+                        System.nanoTime());
         }
         return ExtendedUser32.INSTANCE.CallNextHookEx(mouseHook, nCode, wParam, info);
     }

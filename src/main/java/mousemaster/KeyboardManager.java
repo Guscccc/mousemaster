@@ -93,6 +93,15 @@ public class KeyboardManager {
         return currentlyPressedKeys.containsKey(key);
     }
 
+    public boolean isCurrentModePressedPreconditionKey(Key key) {
+        return comboWatcher.isCurrentModePressedPreconditionKey(key);
+    }
+
+    public boolean isPressedKeyEaten(Key key) {
+        PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
+        return processingSet != null && processingSet.mustBeEaten();
+    }
+
     public boolean isPressedUnhandledKey(Key key) {
         PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
         return processingSet != null && !processingSet.handled();

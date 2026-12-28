@@ -505,6 +505,12 @@ public enum WindowsVirtualKey {
 
     public static Key keyFromWindowsEvent(WindowsVirtualKey windowsVirtualKey, int scanCode,
                                           int flags, KeyboardLayout activeKeyboardLayout) {
+        // Synthetic Alt events can have a missing or contradictory scan code.
+        // Match the side that Windows uses for GetAsyncKeyState.
+        if (windowsVirtualKey == VK_LMENU)
+            return Key.leftalt;
+        if (windowsVirtualKey == VK_RMENU)
+            return Key.rightalt;
         if (windowsVirtualKey == VK_MENU)
             return (flags & 0x1) != 0 ? Key.rightalt : Key.leftalt;
         if (scanCode == 0) {
