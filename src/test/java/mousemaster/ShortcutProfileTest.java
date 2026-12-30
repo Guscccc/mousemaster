@@ -114,16 +114,46 @@ class ShortcutProfileTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"leftalt", "rightalt"})
-    void windowsOnlySeesArrowsThroughAnEntireAltHold(String alt) {
+    void altWasdSendsOnlyArrowsInIdleAndNormalModes(String alt) {
         for (boolean activate : List.of(false, true)) {
             var keyboard = windows(activate);
-            keyboard.type(input.keyboardManager, "+" + alt, "+i", "-i", "+j", "-j",
-                    "+k", "-k", "+l", "-l", "-" + alt);
+            keyboard.type(input.keyboardManager, "+" + alt);
+            for (String key : List.of("w", "a", "s", "d")) {
+                keyboard.type(input.keyboardManager, "+" + key);
+                assertFalse(input.mouseManager.moving());
+                keyboard.type(input.keyboardManager, "-" + key);
+            }
+            keyboard.type(input.keyboardManager, "-" + alt);
             assertEquals(List.of("+uparrow", "-uparrow", "+leftarrow", "-leftarrow",
                     "+downarrow", "-downarrow", "+rightarrow", "-rightarrow"), keyboard.visible);
             assertEquals(activate ? "normal-mode" : "idle-mode", input.modeController.currentModeName());
             assertTrue(input.canReload());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
+    void altIjklPassesThroughInIdleAndNormalModes(String alt) {
+        for (boolean activate : List.of(false, true)) {
+            var keyboard = windows(activate);
+            for (String key : List.of("i", "j", "k", "l")) {
+                String[] events = {"+" + alt, "+" + key, "-" + key, "-" + alt};
+                keyboard.type(input.keyboardManager, events);
+                assertEquals(List.of(events), keyboard.visible);
+                keyboard.visible.clear();
+            }
+            assertEquals(activate ? "normal-mode" : "idle-mode", input.modeController.currentModeName());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"w", "a", "s", "d"})
+    void plainWasdStillMovesTheMouseInNormalMode(String key) {
+        eat("+" + key);
+        assertTrue(input.mouseManager.moving());
+        eat("-" + key);
+        assertFalse(input.mouseManager.moving());
+        assertTrue(output.isEmpty(), output::toString);
     }
 
     @Test
@@ -136,8 +166,8 @@ class ShortcutProfileTest {
         input.activate(null);
         keyboard.type(input.keyboardManager, "+leftalt", "+z", "-z", "-leftalt", "+rightalt");
         assertEquals(List.of("+rightalt"), keyboard.visible);
-        keyboard.type(input.keyboardManager, "-rightalt", "+leftalt", "+i", "-i", "-leftalt");
-        assertEquals(List.of("+rightalt", "-rightalt", "+leftalt", "+i", "-i", "-leftalt"), keyboard.visible);
+        keyboard.type(input.keyboardManager, "-rightalt", "+leftalt", "+w", "-w", "-leftalt");
+        assertEquals(List.of("+rightalt", "-rightalt", "+leftalt", "+w", "-w", "-leftalt"), keyboard.visible);
     }
 
     @ParameterizedTest
@@ -156,7 +186,7 @@ class ShortcutProfileTest {
     void overlappingPhysicalAndRemappedAltStayHiddenForBindings() {
         var keyboard = windows(false);
         keyboard.type(input.keyboardManager, "+rightalt", "+leftalt", "+e", "-e",
-                "+j", "-j", "-rightalt", "-leftalt");
+                "+a", "-a", "-rightalt", "-leftalt");
         assertEquals(List.of("+leftarrow", "-leftarrow"), keyboard.visible);
         assertEquals("normal-mode", input.modeController.currentModeName());
     }
@@ -165,9 +195,9 @@ class ShortcutProfileTest {
     @ValueSource(strings = {"leftalt", "rightalt"})
     void windowsGetsAltOnlyOnceWhenSwitchingFromRemapToShortcut(String alt) {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+" + alt, "+j", "-j", "+d", "-d",
+        keyboard.type(input.keyboardManager, "+" + alt, "+a", "-a", "+j", "-j",
                 "+tab", "-tab", "+tab", "-tab", "-" + alt);
-        assertEquals(List.of("+leftarrow", "-leftarrow", "+" + alt, "+d", "-d",
+        assertEquals(List.of("+leftarrow", "-leftarrow", "+" + alt, "+j", "-j",
                 "+tab", "-tab", "+tab", "-tab", "-" + alt), keyboard.visible);
     }
 
@@ -175,11 +205,11 @@ class ShortcutProfileTest {
     @ValueSource(strings = {"leftalt", "rightalt"})
     void alternatingNativeShortcutsAndRemapsKeepsThePhysicalHold(String alt) {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+" + alt, "+d", "-d", "+j", "-j", "+l", "-l",
-                "+d", "-d", "+i", "-i", "-" + alt);
-        assertEquals(List.of("+" + alt, "+d", "-d", "-" + alt,
+        keyboard.type(input.keyboardManager, "+" + alt, "+j", "-j", "+a", "-a", "+d", "-d",
+                "+j", "-j", "+w", "-w", "-" + alt);
+        assertEquals(List.of("+" + alt, "+j", "-j", "-" + alt,
                 "+leftarrow", "-leftarrow", "+rightarrow", "-rightarrow",
-                "+" + alt, "+d", "-d", "-" + alt, "+uparrow", "-uparrow"), keyboard.visible);
+                "+" + alt, "+j", "-j", "-" + alt, "+uparrow", "-uparrow"), keyboard.visible);
     }
 
     @ParameterizedTest
@@ -188,7 +218,7 @@ class ShortcutProfileTest {
         var keyboard = windows(true);
         for (String first : List.of("leftalt", modifier)) {
             String second = first.equals(modifier) ? "leftalt" : modifier;
-            String[] events = {"+" + first, "+" + second, "+i", "-i", "-" + second, "-" + first};
+            String[] events = {"+" + first, "+" + second, "+w", "-w", "-" + second, "-" + first};
             keyboard.type(input.keyboardManager, events);
             assertEquals(List.of(events), keyboard.visible);
             keyboard.visible.clear();
@@ -198,7 +228,7 @@ class ShortcutProfileTest {
     @Test
     void firstKeyInIdleAfterIIsStillVisibleAfterRemapping() {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+leftalt", "+i", "-i", "-leftalt",
+        keyboard.type(input.keyboardManager, "+leftalt", "+w", "-w", "-leftalt",
                 "+i", "+j", "-i", "-j");
         assertEquals("idle-mode", input.modeController.currentModeName());
         assertEquals(List.of("+uparrow", "-uparrow", "+j", "-j"), keyboard.visible);
@@ -208,7 +238,7 @@ class ShortcutProfileTest {
     void changingFromAnExistingCtrlAltChordToArrowsDoesNotRestoreAlt() {
         var keyboard = windows(true);
         keyboard.type(input.keyboardManager, "+leftctrl", "+rightalt", "+e", "-e", "-leftctrl",
-                "+j", "-j", "-rightalt");
+                "+a", "-a", "-rightalt");
         assertEquals(List.of("+leftctrl", "+rightalt", "+e", "-e", "-leftctrl",
                 "-rightalt", "+leftarrow", "-leftarrow"), keyboard.visible);
     }
@@ -216,7 +246,7 @@ class ShortcutProfileTest {
     @Test
     void heldAltWithTwoArrowKeysAndRepeatsNeverEscapes() {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+leftalt", "+j", "+j", "+k", "-j", "-k", "-leftalt");
+        keyboard.type(input.keyboardManager, "+leftalt", "+a", "+a", "+s", "-a", "-s", "-leftalt");
         assertEquals(List.of("+leftarrow", "+downarrow", "-leftarrow", "-downarrow"), keyboard.visible);
     }
 
@@ -231,9 +261,9 @@ class ShortcutProfileTest {
     @Test
     void windowsGetsOnlyOneReleaseOnAltFirstAndARepeatingArrow() {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+rightalt", "+i");
+        keyboard.type(input.keyboardManager, "+rightalt", "+w");
         keyboard.update(0.55);
-        keyboard.type(input.keyboardManager, "-rightalt", "-i");
+        keyboard.type(input.keyboardManager, "-rightalt", "-w");
         keyboard.update(0.55);
         assertEquals(List.of("+uparrow", "+uparrow", "-uparrow"), keyboard.visible);
     }
@@ -250,7 +280,7 @@ class ShortcutProfileTest {
     @Test
     void windowsGetsAltBeforeMouseInputAndKeepsShiftClicksPhysical() {
         var keyboard = windows(true);
-        keyboard.type(input.keyboardManager, "+leftalt", "+j", "-j");
+        keyboard.type(input.keyboardManager, "+leftalt", "+a", "-a");
         keyboard.mouse(0x0201, 0);
         keyboard.type(input.keyboardManager, "-leftalt", "+rightalt");
         keyboard.mouse(0x020a, -120 << 16);
@@ -266,10 +296,10 @@ class ShortcutProfileTest {
     @ValueSource(strings = {
             "leftshift tab", "rightshift w", "leftshift f", "leftshift enter", "rightshift f10",
             "leftctrl c", "rightctrl v", "rightctrl q", "leftctrl f", "leftctrl b",
-            "leftalt d", "rightalt p", "leftalt h", "rightalt f4", "leftalt m",
+            "leftalt j", "rightalt p", "leftalt h", "rightalt f4", "leftalt m",
             "leftctrl leftshift t", "rightshift rightctrl esc", "leftctrl leftalt e",
-            "leftshift rightalt f", "leftwin rightshift s", "rightalt leftctrl j",
-            "leftctrl leftshift 2", "leftalt leftshift i", "rightctrl rightshift g"
+            "leftshift rightalt f", "leftwin rightshift s", "rightalt leftctrl a",
+            "leftctrl leftshift 2", "leftalt leftshift w", "rightctrl rightshift g"
     })
     void shortcutAndRepeatStayNativeEvenIfModifiersComeUpFirst(String chord) {
         List<String> keys = List.of(chord.split(" "));
@@ -325,7 +355,7 @@ class ShortcutProfileTest {
         assertEquals(List.of("-rightshift", "+leftctrl", "+end", "-end", "-leftctrl", "+rightshift"), output);
         output.clear();
         pass("+leftalt");
-        eat("+j", "-j");
+        eat("+a", "-a");
         pass("-leftalt");
         assertEquals(List.of("-leftalt", "+leftarrow", "-leftarrow", "+leftalt"), output);
         pass("+rightalt");
@@ -337,21 +367,21 @@ class ShortcutProfileTest {
     @Test
     void arrowRemapRestoresAltForTheNextShortcut() {
         pass("+leftalt");
-        eat("+j");
+        eat("+a");
         pass("+leftctrl");
-        eat("-j");
+        eat("-a");
         assertEquals(List.of("-leftalt", "+leftarrow", "-leftarrow", "+leftalt"), output);
         output.clear();
-        pass("-leftctrl", "+d", "-d", "-leftalt");
+        pass("-leftctrl", "+j", "-j", "-leftalt");
         assertTrue(output.isEmpty(), output::toString);
     }
 
     @Test
     void releasingAltBeforeArrowEndsTheRemap() {
         pass("+leftalt");
-        eat("+i");
+        eat("+w");
         pass("+rightshift", "-leftalt");
-        eat("-i");
+        eat("-w");
         pass("+w", "-w", "-rightshift");
         assertEquals(List.of("-leftalt", "+uparrow", "-uparrow"), output);
         assertEquals("normal-mode", input.modeController.currentModeName());

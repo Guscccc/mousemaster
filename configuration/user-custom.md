@@ -6,8 +6,8 @@
 
 - Press _alt + e_ to activate.
 - Press _alt + capslock_ to open/close target practice.
-- Press _w_, _a_, _s_, _d_ to move the mouse.
-- Press _i_ to deactivate. Holding _alt_ turns _i_, _j_, _k_, _l_ into arrow keys instead.
+- Press _w_, _a_, _s_, _d_ to move the mouse. Hold _alt_ with the same keys to send arrow keys.
+- Press _i_ to deactivate.
 - The active keyboard layout is forced to _us-qwerty_ to prevent focus changes from reloading the configuration.
 
 ![User custom key map](user-custom-keymap.svg)
@@ -16,11 +16,11 @@
 
 Shift, Ctrl and the Windows key reach the active app immediately. In modes with Alt bindings,
 Mousemaster waits for the next key or mouse action before sending Alt to Windows. Hold either
-Alt and press I, J, K or L for plain arrow keys. Keep holding Alt and press Tab or click to
+Alt and press W, A, S or D for plain arrow keys. Keep holding Alt and press Tab or click to
 use the native shortcut. Tapping Alt on its own still activates the app's menu.
 
-Other shortcuts such as Ctrl+C, Shift+Tab, Ctrl+Shift+T and Alt+D pass through. Explicit bindings
-such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+I/J/K/L and the @ macro commands take priority.
+Other shortcuts such as Ctrl+C, Shift+Tab, Ctrl+Shift+T and Alt+I/J/K/L pass through. Explicit bindings
+such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+W/A/S/D and the @ macro commands take priority.
 
 ## Normal Mode (hold _alt_ then press _e_)
 
@@ -38,7 +38,7 @@ such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+I/J/K/L and the @ macro commands tak
 - Hold _tab + p_ together to scroll twice as fast as either key alone. Release either key to return to fast scrolling.
 
 ## Key remappings
-- Press _alt + ijkl_ to simulate the arrow keys.
+- In idle and normal modes, _Alt + W_ sends ↑, _Alt + A_ sends ←, _Alt + S_ sends ↓ and _Alt + D_ sends →.
 - Navigate back and forward using _t_ (back) and _y_ (forward). These keys send 
 _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the active application. 
 
