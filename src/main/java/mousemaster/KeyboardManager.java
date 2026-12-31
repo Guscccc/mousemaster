@@ -145,10 +145,10 @@ public class KeyboardManager {
             mustBeEatenOnly = new EatAndRegurgitates(true, List.of());
 
     public EatAndRegurgitates keyEvent(KeyEvent keyEvent) {
-        return singleKeyEvent(keyEvent);
+        return keyEvent(keyEvent, false);
     }
 
-    private EatAndRegurgitates singleKeyEvent(KeyEvent keyEvent) {
+    public EatAndRegurgitates keyEvent(KeyEvent keyEvent, boolean trackModifier) {
         macroPlayer.newKeyEvent();
         Key key = keyEvent.key();
         PressKeyEventProcessingSet processingSet = currentlyPressedKeys.get(key);
@@ -162,6 +162,9 @@ public class KeyboardManager {
                             new HashMap<>(comboWatcherProcessingSet.processingByCombo());
                     processingSet = new PressKeyEventProcessingSet(processingByCombo,
                             new HashMap<>(comboWatcherProcessingSet.matchByCombo()));
+                }
+                else if (trackModifier && isCurrentModePressedPreconditionKey(key)) {
+                    processingSet = comboWatcher.trackPressedPrecondition(key);
                 }
                 else {
                     processingSet = new PressKeyEventProcessingSet(Map.of(), Map.of());

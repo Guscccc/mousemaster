@@ -95,12 +95,8 @@ public class WindowsPlatform implements Platform {
     private boolean mustEatNextReleaseOfRightalt;
     private boolean altgrLeftctrlPressEaten;
     private boolean altgrRightaltPressEaten;
-    private boolean inKeyboardHookCallback = false;
-
-    private record ReentrantKeyEvent(KeyEvent keyEvent, int infoFlags,
-                                     boolean altgrLeftctrl, boolean eaten) {
-    }
-    private final List<ReentrantKeyEvent> reentrantKeyEvents = new ArrayList<>();
+    private final WindowsKeyboardInput keyboardInput =
+            new WindowsKeyboardInput(this::processUserKey, keyboard);
     private Set<Key> extendedKeys = new HashSet<>();
     private final WindowsReleaseChecks releaseChecks = new WindowsReleaseChecks();
     private final Map<Key, Long> injectedUnhandledKeys = new HashMap<>();
@@ -780,135 +776,58 @@ public class WindowsPlatform implements Platform {
                 extraInfo == WindowsKeyboardController.MOUSEMASTER_INJECTED_EVENT_SIGNATURE);
     }
 
-    private WinDef.LRESULT keyboardHookCallbackLocked(int nCode,
-                                                       WinDef.WPARAM wParam,
+    private WinDef.LRESULT keyboardHookCallbackLocked(int nCode, WinDef.WPARAM wParam,
                                                        WinUser.KBDLLHOOKSTRUCT info) {
         if (nCode >= 0) {
-                boolean injected = (info.flags & ExtendedUser32.LLKHF_INJECTED) != 0;
-                boolean bypass = bypassKeyboardManager(injected,
-                        info.dwExtraInfo == null ? 0 : info.dwExtraInfo.longValue(),
-                        ignoreInjectedEvents);
-                if (inKeyboardHookCallback) {
-                    // Reentrant call: typically injected keys from regurgitation
-                    // (SendInput triggers the hook synchronously).
-                    // Pass through to OS, but still run WindowsKeyboard callback
-                    // so injected-key acknowledgment works and userPressedKeys stays in sync.
-                    boolean altgrLeftctrl = info.vkCode ==
-                                            WindowsVirtualKey.VK_LCONTROL.virtualKeyCode &&
-                                            info.scanCode == 0x21d;
-                    KeyEvent keyEvent = buildKeyEvent(info, wParam, altgrLeftctrl);
-                    logger.trace("Reentrant keyboard hook callback, skipping KeyboardManager: " +
-                                keyEventString(info, wParamString(wParam), keyEvent, injected, altgrLeftctrl));
-                    keyboard.keyboardHookCallback(info, wParam, null,
-                            keyEvent, bypass, altgrLeftctrl);
-                    if (bypass && keyEvent != null)
-                        trackNotEatenKey(keyEvent);
-                    // Defer operator input to keep KeyboardManager non-reentrant.
-                    if (!bypass && keyEvent != null) {
-                        // If this is a repeat press for a key that was originally eaten,
-                        // eat it here too. Otherwise CallNextHookEx would let it leak
-                        // to the app (the reentrant handler cannot call processKeyEvent
-                        // to decide, so we check the eaten state directly).
-                        boolean eaten = keyboard.altShortcuts.hidden(keyEvent.key()) ||
-                                (keyEvent.isPress() && keyboardManager.isPressedKeyEaten(keyEvent.key()) &&
-                                 !currentlyPressedNotEatenKeys.containsKey(keyEvent.key()));
-                        reentrantKeyEvents.add(
-                                new ReentrantKeyEvent(keyEvent, info.flags, altgrLeftctrl, eaten));
-                        if (eaten) {
-                            return new WinDef.LRESULT(1);
-                        }
-                    }
-                    return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
+            boolean injected = (info.flags & ExtendedUser32.LLKHF_INJECTED) != 0;
+            boolean bypass = bypassKeyboardManager(injected,
+                    info.dwExtraInfo == null ? 0 : info.dwExtraInfo.longValue(), ignoreInjectedEvents);
+            // AltGr sends a companion Left Ctrl with scan code 0x21d, unlike
+            // a physical Left Ctrl (0x1d). Treat it as the same Right Alt.
+            boolean altgrLeftctrl = info.vkCode == WindowsVirtualKey.VK_LCONTROL.virtualKeyCode &&
+                                    info.scanCode == 0x21d;
+            KeyEvent event = buildKeyEvent(info, wParam, altgrLeftctrl);
+            logKeyEvent(info, wParamString(wParam), event, injected, altgrLeftctrl);
+            if (event != null) {
+                if (bypass) {
+                    // SendInput callbacks must acknowledge immediately, even
+                    // while an outer key is still being matched.
+                    keyboard.acknowledge(event, info.scanCode);
+                    trackNotEatenKey(event);
                 }
-                inKeyboardHookCallback = true;
-                try {
-                    boolean eaten = false;
-                    switch (wParam.intValue()) {
-                        case WinUser.WM_KEYUP:
-                        case WinUser.WM_KEYDOWN:
-                        case WinUser.WM_SYSKEYUP:
-                        case WinUser.WM_SYSKEYDOWN:
-                            String wParamString = wParamString(wParam);
-                            // Pressing altgr corresponds to the following sequence
-                            // vkCode = 0xa2 (VK_LCONTROL), scanCode = 0x21d, flags = 0x20, wParam = WM_SYSKEYDOWN
-                            // vkCode = 0xa5 (VK_RMENU), scanCode = 0x38, flags = 0x21, wParam = WM_SYSKEYDOWN
-                            // vkCode = 0xa2 (VK_LCONTROL), scanCode = 0x21d, flags = 0x80, wParam = WM_KEYUP
-                            // vkCode = 0xa5 (VK_RMENU), scanCode = 0x38, flags = 0x81, wParam = WM_KEYUP
-                            // Pressing leftctrl corresponds to:
-                            // vkCode = 0xa2 (VK_LCONTROL), scanCode = 0x1d, flags = 0x0, wParam = WM_KEYDOWN
-                            // vkCode = 0xa2 (VK_LCONTROL), scanCode = 0x1d, flags = 0x80, wParam = WM_KEYUP
-                            // We ignore that leftctrl in altgr.
-                            boolean altgrLeftctrl = info.vkCode ==
-                                                    WindowsVirtualKey.VK_LCONTROL.virtualKeyCode &&
-                                                    info.scanCode == 0x21d;
-                            KeyEvent keyEvent = buildKeyEvent(info, wParam, altgrLeftctrl);
-                            logKeyEvent(info, wParamString, keyEvent, injected, altgrLeftctrl);
-                            keyboard.keyboardHookCallback(info, wParam, wParamString,
-                                    keyEvent, bypass, altgrLeftctrl);
-                            if (bypass) {
-                                if (keyEvent != null)
-                                    trackNotEatenKey(keyEvent);
-                            }
-                            else {
-                                if (keyEvent != null) {
-                                    if (!injected && keyEvent.isPress())
-                                        recoverStaleInjectedUnhandledKeys();
-                                    boolean playbackBreakerEaten = runtimeMacroManager != null &&
-                                            runtimeMacroManager.beforePhysicalKeyEvent(keyEvent);
-                                    if (playbackBreakerEaten) {
-                                        eaten = true;
-                                        break;
-                                    }
-                                    var initialAlt = keyboard.altShortcuts.initialState(
-                                            keyEvent, keyboardManager, altgrLeftctrl);
-                                    boolean processEaten = processKeyEvent(keyEvent,
-                                            info.flags, altgrLeftctrl, false);
-                                    eaten = keyboard.altShortcuts.handle(keyEvent, info, initialAlt, processEaten);
-                                    if (keyboard.altShortcuts.hidden(keyEvent.key()))
-                                        currentlyPressedNotEatenKeys.remove(keyEvent.key());
-                                    releaseChecks.record(altgrLeftctrl ? Key.leftctrl : keyEvent.key(),
-                                            keyEvent.isRelease(), processEaten && eaten);
-                                    if (processEaten) {
-                                        // Track if the real VK_RMENU press was eaten by the hook.
-                                        // If it wasn't (hook timeout from slow rendering),
-                                        // we must not eat the VK_RMENU release later.
-                                        if (!altgrLeftctrl && keyEvent.isPress() &&
-                                            keyEvent.key().equals(Key.rightalt))
-                                            altgrRightaltPressEaten = true;
-                                    }
-                                    trackInjectedUnhandledKey(keyEvent, injected, processEaten);
-                                    if (runtimeMacroManager != null)
-                                        runtimeMacroManager.physicalKeyEvent(keyEvent);
-                                }
-                            }
-                            break;
-                        default:
-                            logger.debug("Received unexpected key event wParam: " + wParam.intValue());
-                    }
-                    // Process queued reentrant events for KeyboardManager state tracking.
-                    // inKeyboardHookCallback is still true, so any hook callback
-                    // triggered during replay will be queued and picked up by this loop.
-                    while (!reentrantKeyEvents.isEmpty()) {
-                        ReentrantKeyEvent reentrantKeyEvent = reentrantKeyEvents.remove(0);
-                        boolean consumed = processKeyEvent(reentrantKeyEvent.keyEvent, reentrantKeyEvent.infoFlags,
-                                reentrantKeyEvent.altgrLeftctrl, !reentrantKeyEvent.eaten);
-                        if (keyboard.altShortcuts.hidden(reentrantKeyEvent.keyEvent.key())) {
-                            keyboard.altShortcuts.handle(reentrantKeyEvent.keyEvent, null, null, consumed);
-                            currentlyPressedNotEatenKeys.remove(reentrantKeyEvent.keyEvent.key());
-                        }
-                        if (consumed && !reentrantKeyEvent.eaten)
-                            logger.warn("Reentrant event would have been eaten but already passed through: " + reentrantKeyEvent.keyEvent);
-                    }
-                    if (eaten)
-                        return new WinDef.LRESULT(1);
-                }
-                finally {
-                    inKeyboardHookCallback = false;
-                }
+                else if (keyboardInput.dispatch(new WindowsKeyboardInput.Stroke(
+                        event, info.vkCode, info.scanCode, info.flags, altgrLeftctrl)))
+                    return new WinDef.LRESULT(1);
+            }
         }
-        // Our input state is settled. A downstream hook (e.g. AutoHotkey) can
-        // send a replacement key here, which needs its own normal eat/pass decision.
+        // Finish dispatch before the next hook can send a replacement key.
         return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
+    }
+
+    private boolean processUserKey(WindowsKeyboardInput.Stroke stroke) {
+        KeyEvent event = stroke.event();
+        boolean injected = stroke.injected();
+        if (keyboard.altShortcuts.blockAfterFailedModifier(event, keyboardManager))
+            return true;
+        if (!injected && event.isPress())
+            recoverStaleInjectedUnhandledKeys();
+        if (runtimeMacroManager != null && runtimeMacroManager.beforePhysicalKeyEvent(event))
+            return true;
+        boolean altgrLeftctrl = stroke.altgrLeftctrl();
+        boolean deferAlt = keyboard.altShortcuts.shouldDefer(stroke, keyboardManager);
+        boolean consumed = processKeyEvent(event, stroke.flags(), altgrLeftctrl, deferAlt);
+        keyboard.userKeyEvent(event, keyboardManager);
+        boolean eaten = keyboard.altShortcuts.handle(stroke, deferAlt, consumed);
+        if (keyboard.altShortcuts.hidden(event.key()))
+            currentlyPressedNotEatenKeys.remove(event.key());
+        releaseChecks.record(altgrLeftctrl ? Key.leftctrl : event.key(),
+                event.isRelease(), consumed && eaten);
+        if (consumed && !altgrLeftctrl && event.isPress() && event.key().equals(Key.rightalt))
+            altgrRightaltPressEaten = true;
+        trackInjectedUnhandledKey(event, injected, consumed);
+        if (runtimeMacroManager != null)
+            runtimeMacroManager.physicalKeyEvent(event);
+        return eaten;
     }
 
     private static String wParamString(WinDef.WPARAM wParam) {
@@ -981,10 +900,10 @@ public class WindowsPlatform implements Platform {
         return release ? new ReleaseKeyEvent(time, key) : new PressKeyEvent(time, key);
     }
 
-    private boolean keyEvent(KeyEvent keyEvent, int infoFlags) {
+    private boolean keyEvent(KeyEvent keyEvent, int infoFlags, boolean trackModifier) {
         if (!keyEvent.isPress())
             currentlyPressedNotEatenKeys.remove(keyEvent.key());
-        KeyboardManager.EatAndRegurgitates eatAndRegurgitates = keyboardManager.keyEvent(keyEvent);
+        KeyboardManager.EatAndRegurgitates eatAndRegurgitates = keyboardManager.keyEvent(keyEvent, trackModifier);
         if (keyEvent.isPress() && !eatAndRegurgitates.mustBeEaten()) {
             currentlyPressedNotEatenKeys.computeIfAbsent(keyEvent.key(),
                     key -> new AtomicReference<>(0d)).set(0d);
@@ -1025,25 +944,25 @@ public class WindowsPlatform implements Platform {
      * @return true if the event should be eaten.
      */
     private boolean processKeyEvent(KeyEvent keyEvent, int infoFlags, boolean altgrLeftctrl,
-                                    boolean alreadyForwarded) {
+                                    boolean trackModifier) {
         Key key = keyEvent.key();
         boolean release = keyEvent.isRelease();
-        boolean eventMustBeEaten = keyEvent(keyEvent, infoFlags);
+        boolean eventMustBeEaten = keyEvent(keyEvent, infoFlags, trackModifier);
         if (!release && altgrLeftctrl) {
-            altgrLeftctrlPressEaten = eventMustBeEaten && !alreadyForwarded;
+            altgrLeftctrlPressEaten = eventMustBeEaten;
         }
         else if (release && altgrLeftctrl) {
             if (eventMustBeEaten && !altgrLeftctrlPressEaten) {
                 // The phantom VK_LCONTROL press was not eaten, either because
                 // it was not received by the hook or because it was passed
-                // through (e.g. reentrant callback). Either way the OS may have
+                // through. Either way the OS may have
                 // VK_LCONTROL pressed, so pass the release through to avoid
                 // stuck ctrl.
                 logger.warn("Phantom VK_LCONTROL release would be eaten but " +
                             "the press was not eaten, passing through");
                 eventMustBeEaten = false;
             }
-            if (eventMustBeEaten && !alreadyForwarded)
+            if (eventMustBeEaten)
                 mustEatNextReleaseOfRightalt = true;
             altgrLeftctrlPressEaten = false;
         }
@@ -1059,10 +978,6 @@ public class WindowsPlatform implements Platform {
             mustEatNextReleaseOfRightalt = false;
             altgrRightaltPressEaten = false;
         }
-        // A deferred event can turn out to match a binding after we have
-        // forwarded it. Only the actual hook decision controls OS key state.
-        if (alreadyForwarded)
-            trackNotEatenKey(keyEvent);
         return eventMustBeEaten;
     }
 
@@ -1106,23 +1021,12 @@ public class WindowsPlatform implements Platform {
                     info.dwExtraInfo.longValue() == WindowsMouseController.MOUSEMASTER_INJECTED_EVENT_SIGNATURE;
             if (!injected && runtimeMacroManager != null)
                 recordPhysicalMouseInput(message, info.mouseData);
-            if (!ownMouse && message != 0x0200) { // WM_MOUSEMOVE
-                AtomicReference<WinUser.INPUT[]> chord = new AtomicReference<>();
-                runInputStateUpdate(() -> {
-                    if (!injected && keyboardManager.pressingKeys())
-                        keyboardManager.regurgitatePressedKeys();
-                    chord.set(keyboard.altShortcuts.mouseChord(message, info.mouseData));
-                });
-                // Sending from the input thread while this hook waits for it
-                // could deadlock. The replayed click will reach the listener once.
-                WinUser.INPUT[] batch = chord.get();
-                if (batch != null) {
-                    int sent = keyboard.sendInputs(batch);
-                    if (sent == batch.length)
-                        return new WinDef.LRESULT(1);
-                    runInputStateUpdate(() -> keyboard.altShortcuts.unsubmittedModifiers(batch, sent));
-                }
-            }
+            if (!ownMouse && message != 0x0200 && keyboard.altShortcuts.handleMouse(
+                    message, info.mouseData, this::runInputStateUpdate, () -> {
+                        if (!injected && keyboardManager.pressingKeys())
+                            keyboardManager.regurgitatePressedKeys();
+                    }))
+                return new WinDef.LRESULT(1);
             if (message == 0x0201)
                 leftButtonPressListener.pressed(mousePosition.x, mousePosition.y,
                         System.nanoTime());

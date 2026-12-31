@@ -6,7 +6,7 @@
 
 - Press _alt + e_ to activate.
 - Press _alt + capslock_ to open/close target practice.
-- Press _w_, _a_, _s_, _d_ to move the mouse. Hold _alt_ with the same keys to send arrow keys.
+- In normal mode, press _w_, _a_, _s_, _d_ to move the mouse. Hold _alt_ with the same keys to send arrows.
 - Press _i_ to deactivate.
 - The active keyboard layout is forced to _us-qwerty_ to prevent focus changes from reloading the configuration.
 
@@ -14,13 +14,19 @@
 
 ## Windows shortcuts
 
-Shift, Ctrl and the Windows key reach the active app immediately. In modes with Alt bindings,
-Mousemaster waits for the next key or mouse action before sending Alt to Windows. Hold either
-Alt and press W, A, S or D for plain arrow keys. Keep holding Alt and press Tab or click to
-use the native shortcut. Tapping Alt on its own still activates the app's menu.
+In idle mode, Alt+W, Alt+A, Alt+S and Alt+D go to the active application.
+Press Alt+E to enter normal mode and use those keys as arrows. Press I or Alt+E
+to go back to idle mode.
 
-Other shortcuts such as Ctrl+C, Shift+Tab, Ctrl+Shift+T and Alt+I/J/K/L pass through. Explicit bindings
-such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+W/A/S/D and the @ macro commands take priority.
+Alt+B and Alt+F go to the application in both modes. In normal mode, F on its own
+opens the grid hints. Other shortcuts such as Ctrl+C, Shift+Tab, Ctrl+Shift+T and
+Alt+I/J/K/L pass through. Explicit bindings such as Shift+M, Shift+G, Alt+E and
+the @ macro commands take priority.
+
+Shift, Ctrl and the Windows key reach the app immediately. In modes with Alt bindings,
+Mousemaster waits for the next key or mouse action before sending Alt to Windows.
+You can keep holding Alt after an arrow and press Tab or click to use the native
+shortcut. Tapping Alt on its own still activates the app's menu.
 
 ## Normal Mode (hold _alt_ then press _e_)
 
@@ -38,9 +44,34 @@ such as Shift+M, Shift+G, Alt+E, Alt+F, Alt+W/A/S/D and the @ macro commands tak
 - Hold _tab + p_ together to scroll twice as fast as either key alone. Release either key to return to fast scrolling.
 
 ## Key remappings
-- In idle and normal modes, _Alt + W_ sends ↑, _Alt + A_ sends ←, _Alt + S_ sends ↓ and _Alt + D_ sends →.
+- In normal mode, _Alt + W_ sends ↑, _Alt + A_ sends ←, _Alt + S_ sends ↓ and _Alt + D_ sends →.
 - Navigate back and forward using _t_ (back) and _y_ (forward). These keys send 
 _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the active application. 
+
+### Optional modified arrows
+
+To use WASD for shortcuts that require arrows, replace the three lines of
+`_arrowremapping-mode.macro.pressarrow` in `user-custom.properties` with
+[the two modified arrow bindings](variants/modified-arrows.properties).
+Keep the release bindings. In normal mode, hold either Alt to select
+the arrow keys. Hold both Alt keys to include Alt in the shortcut. Ctrl, Shift
+and the Windows key work in either case.
+
+| Press | The app receives |
+| --- | --- |
+| Alt+A | ← |
+| Ctrl+Alt+A | Ctrl+← |
+| Ctrl+Shift+Alt+D | Ctrl+Shift+→ |
+| Left Alt+Right Alt+W | Alt+↑ |
+| Ctrl+Left Alt+Right Alt+S | Ctrl+Alt+↓ |
+
+In normal mode these bindings take priority over application shortcuts using the same letters.
+For example, Alt+Shift+D sends Shift+→ in normal mode and passes through in idle mode.
+
+Both Alt keys must reach Mousemaster as distinct keys. The Windows input handler
+treats two local Alts or two remote Alts as separate keys. When it sees one
+physical Alt and an injected Alt on the other side, it treats the injected key
+as a remapper’s replacement for the physical key.
 
 ## Hint Mode (_f_ in normal mode)
 
@@ -58,13 +89,6 @@ _leftalt + leftarrow_ (for back) and _leftalt + rightarrow_ (for forward) to the
 - Adjust font size with _up/down_, font weight with _left/right_, and outline thickness from 0 to 3.5 with _page up/page down_.
 - Press _enter_ to save the values for the active screen, or _esc_ / _F10_ to cancel. All return to normal mode.
 - The setup shortcut is configurable through `key-alias.hintappearancesetup`.
-
-## UI Hint Mode (hold _alt_ then press _f_ in normal mode)
-
-- Display labels on interactive UI elements (buttons, links, etc.) of the active window.
-- Select a hint to move the mouse to that UI element.
-- Undo an accidental key press with _backspace_.
-- Go back to normal mode with _esc_ or _backspace_.
 
 ## Screen Selection Mode (_c_ in normal mode)
 

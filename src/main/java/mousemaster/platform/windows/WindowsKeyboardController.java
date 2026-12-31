@@ -30,6 +30,8 @@ public class WindowsKeyboardController implements KeyboardController {
     public static Set<Key> extendedKeys = Set.of(
             Key.rightalt,
             Key.rightctrl,
+            Key.leftwin,
+            Key.rightwin,
             Key.insert,
             Key.del,
             Key.home,
@@ -58,6 +60,8 @@ public class WindowsKeyboardController implements KeyboardController {
     public void reset() {
         sendInputQueue.clear();
         earlyReleasedQueuedKeys.clear();
+        userPressedKeys.clear();
+        rejectedMacroPresses.clear();
         moveWaitingForKeyboardHookCallbackAcknowledgment = null;
         ticksWaitingForAcknowledgment = 0;
         pressedKeyToRepeat = null;
@@ -91,6 +95,9 @@ public class WindowsKeyboardController implements KeyboardController {
     @Override
     public void sendInputMoves(List<ResolvedMacroMove> moves, boolean startRepeat) {
         boolean sendInputQueueWasEmpty = sendInputQueue.isEmpty();
+        ResolvedKeyMacroMove otherAlt = altShortcuts.adjustOtherAlt(moves);
+        if (otherAlt != null)
+            sendInputQueue.add(new SendInputMove(otherAlt, startRepeat));
         for (ResolvedMacroMove move : moves) {
             if (move instanceof ResolvedKeyMacroMove keyMove && altShortcuts.skipModifierMove(keyMove))
                 continue;
@@ -113,6 +120,13 @@ public class WindowsKeyboardController implements KeyboardController {
 
     @Override
     public void keyPressedNotEaten(Key key) {
+        // Ctrl and Shift can change selection during an arrow repeat. A
+        // new Win or Alt press must not repeatedly move windows or navigate,
+        // and a repeating letter must never turn into a shortcut.
+        if (pressedKeyToRepeat != null && arrowKeys.contains(pressedKeyToRepeat) &&
+            (key.equals(Key.leftshift) || key.equals(Key.rightshift) ||
+             key.equals(Key.leftctrl) || key.equals(Key.rightctrl)))
+            return;
         if (!repeatStartedDuringCurrentTick || !key.equals(pressedKeyToRepeat))
             pressedKeyToRepeat = null;
     }
@@ -141,52 +155,44 @@ public class WindowsKeyboardController implements KeyboardController {
     }
 
     private final Set<Key> userPressedKeys = new HashSet<>();
+    private final Set<Key> rejectedMacroPresses = new HashSet<>();
 
-    private static final Set<Key> modifierKeys =
+    private static final Set<Key> arrowKeys = Set.of(Key.leftarrow, Key.rightarrow, Key.uparrow, Key.downarrow);
+    static final Set<Key> modifierKeys =
             Set.of(Key.leftshift, Key.rightshift, Key.leftctrl, Key.rightctrl,
                     Key.leftalt, Key.rightalt, Key.leftwin, Key.rightwin);
 
-    public void keyboardHookCallback(WinUser.KBDLLHOOKSTRUCT info,
-                                            WinDef.WPARAM wParam, String wParamString, KeyEvent keyEvent,
-                                            boolean injected, boolean altgrLeftctrl) {
-        if (!injected) {
-            if (keyEvent != null) {
-                if (keyEvent.isRelease())
-                    userPressedKeys.remove(keyEvent.key());
-                else
-                    userPressedKeys.add(keyEvent.key());
-            }
-            return;
+    boolean userHolding(Key key) {
+        return userPressedKeys.contains(key);
+    }
+
+    void userKeyEvent(KeyEvent event, KeyboardManager manager) {
+        // An explicitly bound physical arrow may have its release eaten
+        // too. Only rely on a physical release if the matcher will pass it.
+        if (event.isRelease() || (arrowKeys.contains(event.key()) && manager.isPressedKeyEaten(event.key())))
+            userPressedKeys.remove(event.key());
+        else {
+            userPressedKeys.add(event.key());
+            rejectedMacroPresses.remove(event.key());
         }
+    }
+
+    void acknowledge(KeyEvent keyEvent, int scanCode) {
         if (moveWaitingForKeyboardHookCallbackAcknowledgment == null)
-            return;
-        if (keyEvent == null)
             return;
         if (keyEvent.key()
                     .equals(moveWaitingForKeyboardHookCallbackAcknowledgment.key()) &&
             keyEvent.isPress() ==
             moveWaitingForKeyboardHookCallbackAcknowledgment.press()) {
-            if (keyEvent.key().equals(Key.leftalt)) {
-//                if (keyEvent.isPress()
-//                    && (
-//                    wParam.intValue() != WinUser.WM_SYSKEYDOWN
-                    // Received key event: +leftalt, altgrLeftctrl = false, injected = true, vkCode = 0xa4 (VK_LMENU), scanCode = 0x0, flags = 0x30, wParam = WM_SYSKEYDOWN
-                    // Received key event: +leftalt, altgrLeftctrl = false, injected = true, vkCode = 0xa4 (VK_LMENU), scanCode = 0x38, flags = 0x30, wParam = WM_SYSKEYDOWN
-//                    || info.scanCode != 0x38
-//                    )
-//                )
-//                    return;
-                if (keyEvent.isRelease() &&
-                    userPressedKeys.contains(keyEvent.key()) &&
-                    info.scanCode != 0x38)
-                    // 0x38 is the phantom event that happens after the normal event (scanCode 0x0), only when the user is actually pressing leftalt.
-                    // We need to wait for this phantom event to be received, otherwise leftalt is still being pressed.
-                    return;
-            }
+            // When the user holds Left Alt, Windows can report a second
+            // event for the release. Wait for the event with scan code 0x38.
+            if (keyEvent.key().equals(Key.leftalt) && keyEvent.isRelease() &&
+                userPressedKeys.contains(keyEvent.key()) && scanCode != 0x38)
+                return;
             if (logger.isTraceEnabled())
                 logger.trace("Received ackowledgment of " +
                              moveWaitingForKeyboardHookCallbackAcknowledgment +
-                             ", scanCode = 0x" + Integer.toHexString(info.scanCode));
+                             ", scanCode = 0x" + Integer.toHexString(scanCode));
             moveWaitingForKeyboardHookCallbackAcknowledgment = null;
             // Continue processing next move (this is done synchronously before WindowsPlatform#keyboardHookCallback returns)
             // idle-mode.macro.gitc={+g +i -g -i} +c -> 'git checkout'
@@ -245,17 +251,17 @@ public class WindowsKeyboardController implements KeyboardController {
                     // leftwin stuck.
                     List<ResolvedKeyMacroMove> batch = new ArrayList<>();
                     batch.add(keyMove);
-                    // Batching +leftalt (press) does not work because we need to wait for the phantom events to be acknowledged.
-                    while (!keyMove.key().equals(Key.leftalt) &&
+                    // When we intercepted the physical Alt press we also own its
+                    // release. Keep that transition in the same batch as the key
+                    // it modifies so the next shortcut cannot overtake it.
+                    boolean separateLeftAlt = !altShortcuts.tracks(Key.leftalt);
+                    while (!(separateLeftAlt && keyMove.key().equals(Key.leftalt)) &&
                            !sendInputQueue.isEmpty() &&
-                           sendInputQueue.getFirst().move() instanceof ResolvedKeyMacroMove next
-//                           && next.key().equals(keyMove.key())
-                    ) {
+                           sendInputQueue.getFirst().move() instanceof ResolvedKeyMacroMove next) {
                         batch.add(next);
                         sendInputQueue.removeFirst();
-                        if (next.key().equals(Key.leftalt))
+                        if (separateLeftAlt && next.key().equals(Key.leftalt))
                             break;
-//                        break;
                     }
                     // If the user released a key while its +key was
                     // queued, append a -key so SendInput sends a tap
@@ -267,6 +273,9 @@ public class WindowsKeyboardController implements KeyboardController {
                                     m.key(), false, m.destination()));
                         }
                     }
+                    batch.removeIf(this::skipRelease);
+                    if (batch.isEmpty())
+                        continue;
                     sendInputKeys(batch, sendInputMove.startRepeat());
                     return true;
                 }
@@ -280,9 +289,21 @@ public class WindowsKeyboardController implements KeyboardController {
         return false;
     }
 
+    private boolean skipRelease(ResolvedKeyMacroMove move) {
+        Key key = move.key();
+        if (rejectedMacroPresses.remove(key) && !move.press())
+            return true;
+        // During a remap the OS sees one down even if the operator also
+        // holds the same physical arrow. Let that physical up end the hold.
+        if (!move.press() && arrowKeys.contains(key) && userPressedKeys.contains(key)) {
+            keyReleasedNotEaten(key);
+            return true;
+        }
+        return false;
+    }
+
     private void sendInputKeys(List<ResolvedKeyMacroMove> moves, boolean triggerKeyRepeating) {
-//        triggerKeyRepeating = false;
-        // Send a press event for the key to regurgitate.
+        Key previousRepeat = pressedKeyToRepeat;
         WinUser.INPUT[] pInputs =
                 (WinUser.INPUT[]) new WinUser.INPUT().toArray(moves.size());
         if (moves.stream()
@@ -306,25 +327,14 @@ public class WindowsKeyboardController implements KeyboardController {
                     repeatStartedDuringCurrentTick = true;
                 }
             }
-            else if (pressedKeyToRepeat == move.key()) {
+            else if (move.key().equals(pressedKeyToRepeat)) {
                 pressedKeyToRepeat = null;
             }
-            pInputs[moveIndex].type = new WinDef.DWORD(WinUser.INPUT.INPUT_KEYBOARD);
-            pInputs[moveIndex].input.setType(WinUser.KEYBDINPUT.class);
-            // Some keys are extended keys and need dwFlag:
-            // https://stackoverflow.com/questions/44924962/sendinput-on-c-doesnt-take-ctrl-and-shift-in-account
-            pInputs[moveIndex].input.ki.wVk =
-                    new WinDef.WORD(windowsVirtualKey.virtualKeyCode);
             int scanCode = activeKeyboardLayout.scanCode(move.key());
-            if (scanCode != -1)
-                pInputs[moveIndex].input.ki.wScan =
-                        new WinDef.WORD(scanCode & 0xFF);
-            int flag = (extendedKeys.contains(move.key()) ? 1 : 0) | (!move.press() ? 2 : 0);
-            // If KEYEVENTF_EXTENDEDKEY dwFlag is not set,
-            // rightalt + f7 in IntelliJ gets stuck: it expects alt to be released (press-and-release leftalt to unstuck).
-            pInputs[moveIndex].input.ki.dwFlags = new WinDef.DWORD(flag);
-            pInputs[moveIndex].input.ki.dwExtraInfo =
-                    new BaseTSD.ULONG_PTR(MOUSEMASTER_INJECTED_EVENT_SIGNATURE);
+            int flags = (extendedKeys.contains(move.key()) ? WinUser.KEYBDINPUT.KEYEVENTF_EXTENDEDKEY : 0)
+                        | (move.press() ? 0 : WinUser.KEYBDINPUT.KEYEVENTF_KEYUP);
+            WindowsKeyboardInput.keyboardInput(pInputs[moveIndex], windowsVirtualKey.virtualKeyCode,
+                    scanCode == -1 ? 0 : scanCode & 0xff, flags);
         }
         if (logger.isTraceEnabled()) {
             logger.trace("Sending " + moves + ", triggerKeyRepeating = " + triggerKeyRepeating);
@@ -332,7 +342,43 @@ public class WindowsKeyboardController implements KeyboardController {
         }
         moveWaitingForKeyboardHookCallbackAcknowledgment = moves.getLast();
         ticksWaitingForAcknowledgment = 0;
-        sendInputs(pInputs);
+        int sent = sendInputs(pInputs);
+        if (sent != moves.size()) {
+            logger.warn("Windows accepted {} of {} keyboard events, stopping repeat", sent, moves.size());
+            cancelRejectedMoves(moves.subList(sent, moves.size()), previousRepeat);
+        }
+    }
+
+    private void cancelRejectedMoves(List<ResolvedKeyMacroMove> missing, Key previousRepeat) {
+        pressedKeyToRepeat = null;
+        repeatStartedDuringCurrentTick = false;
+        moveWaitingForKeyboardHookCallbackAcknowledgment = null;
+        // A missing modifier invalidates subsequent queued presses, even
+        // in the next batch. Never replay them without that modifier.
+        List<ResolvedKeyMacroMove> canceled = new ArrayList<>(missing);
+        for (SendInputMove item : sendInputQueue)
+            if (item.move() instanceof ResolvedKeyMacroMove keyMove)
+                canceled.add(keyMove);
+        sendInputQueue.clear();
+        earlyReleasedQueuedKeys.clear();
+        for (ResolvedKeyMacroMove move : canceled.reversed())
+            altShortcuts.rejectedModifierMove(move);
+        for (ResolvedKeyMacroMove move : canceled) {
+            Key key = move.key();
+            if (userPressedKeys.contains(key))
+                continue;
+            if (move.press()) {
+                // A rejected repeat still has a successful initial press.
+                if (!key.equals(previousRepeat))
+                    rejectedMacroPresses.add(key);
+            }
+            else if (!rejectedMacroPresses.remove(key)) {
+                // Only retry a release, once, while it still belongs to us.
+                WindowsVirtualKey vk = activeKeyboardLayout.virtualKey(key);
+                if (vk != null)
+                    sendInputKeyRelease(vk.virtualKeyCode, extendedKeys.contains(key));
+            }
+        }
     }
 
     public void sendInputString(String string) {
@@ -379,8 +425,8 @@ public class WindowsKeyboardController implements KeyboardController {
         pInputs[0].input.ki.dwFlags = new WinDef.DWORD(flags);
         pInputs[0].input.ki.dwExtraInfo =
                 new BaseTSD.ULONG_PTR(MOUSEMASTER_INJECTED_EVENT_SIGNATURE);
-        User32.INSTANCE.SendInput(new WinDef.DWORD(1), pInputs,
-                pInputs[0].size());
+        if (sendInputs(pInputs) != 1)
+            logger.warn("Windows rejected a keyboard release");
     }
 
 }

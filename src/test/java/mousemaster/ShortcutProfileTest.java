@@ -29,6 +29,7 @@ class ShortcutProfileTest {
 
     private static final KeyboardLayout LAYOUT = KeyboardLayout.keyboardLayout("00000409", null);
     private static Configuration profile;
+    private static Configuration modifiedArrows;
     private final List<String> output = new ArrayList<>();
     private final Clock clock = () -> Instant.EPOCH;
     private final RuntimeMacroManager macros = new RuntimeMacroManager(clock);
@@ -65,7 +66,18 @@ class ShortcutProfileTest {
     @BeforeAll
     static void loadProfile() throws Exception {
         try (var reader = Files.newBufferedReader(Path.of("configuration/user-custom.properties"))) {
-            profile = ConfigurationParser.parse(PropertiesReader.readPropertiesFile(reader), LAYOUT);
+            List<String> properties = PropertiesReader.readPropertiesFile(reader);
+            profile = ConfigurationParser.parse(properties, LAYOUT);
+            // Use the optional bindings when testing a profile that still has
+            // the original single binding. Also test a fully installed profile as-is.
+            if (properties.removeIf(line -> line.startsWith("_arrowremapping-mode.macro.pressarrow="))) {
+                try (var variant = Files.newBufferedReader(Path.of("configuration/variants/modified-arrows.properties"))) {
+                    properties.addAll(PropertiesReader.readPropertiesFile(variant));
+                }
+                modifiedArrows = ConfigurationParser.parse(properties, LAYOUT);
+            }
+            else
+                modifiedArrows = profile;
         }
     }
 
@@ -100,9 +112,13 @@ class ShortcutProfileTest {
     }
 
     private SimulatedWindowsKeyboard windows(boolean activate) {
+        return windows(activate, profile);
+    }
+
+    private SimulatedWindowsKeyboard windows(boolean activate, Configuration config) {
         var windows = new SimulatedWindowsKeyboard(LAYOUT);
         keyboard = windows;
-        input = new InputState(platform, macros, null, profile, LAYOUT);
+        input = new InputState(platform, macros, null, config, LAYOUT);
         input.activate(null);
         if (activate) {
             windows.type(input.keyboardManager, "+leftalt", "+e", "-e", "-leftalt");
@@ -114,21 +130,391 @@ class ShortcutProfileTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"leftalt", "rightalt"})
-    void altWasdSendsOnlyArrowsInIdleAndNormalModes(String alt) {
-        for (boolean activate : List.of(false, true)) {
-            var keyboard = windows(activate);
-            keyboard.type(input.keyboardManager, "+" + alt);
-            for (String key : List.of("w", "a", "s", "d")) {
-                keyboard.type(input.keyboardManager, "+" + key);
-                assertFalse(input.mouseManager.moving());
-                keyboard.type(input.keyboardManager, "-" + key);
-            }
-            keyboard.type(input.keyboardManager, "-" + alt);
-            assertEquals(List.of("+uparrow", "-uparrow", "+leftarrow", "-leftarrow",
-                    "+downarrow", "-downarrow", "+rightarrow", "-rightarrow"), keyboard.visible);
-            assertEquals(activate ? "normal-mode" : "idle-mode", input.modeController.currentModeName());
+    void altWasdOnlySendsArrowsWhileActivated(String alt) {
+        var keyboard = windows(false);
+        String[] keys = {"+" + alt, "+w", "-w", "+a", "-a", "+s", "-s", "+d", "-d", "-" + alt};
+        keyboard.type(input.keyboardManager, keys);
+        assertEquals(List.of(keys), keyboard.visible);
+        assertEquals("idle-mode", input.modeController.currentModeName());
+
+        keyboard.visible.clear();
+        keyboard.type(input.keyboardManager, "+" + alt, "+e", "-e", "-" + alt);
+        keyboard.type(input.keyboardManager, "+" + alt);
+        for (String key : List.of("w", "a", "s", "d")) {
+            keyboard.type(input.keyboardManager, "+" + key);
+            assertFalse(input.mouseManager.moving());
+            keyboard.type(input.keyboardManager, "-" + key);
+        }
+        keyboard.type(input.keyboardManager, "-" + alt);
+        assertEquals(List.of("+uparrow", "-uparrow", "+leftarrow", "-leftarrow",
+                "+downarrow", "-downarrow", "+rightarrow", "-rightarrow"), keyboard.visible);
+        assertEquals("normal-mode", input.modeController.currentModeName());
+
+        keyboard.visible.clear();
+        keyboard.type(input.keyboardManager, "+i", "-i");
+        keyboard.type(input.keyboardManager, keys);
+        assertEquals(List.of(keys), keyboard.visible);
+        assertEquals("idle-mode", input.modeController.currentModeName());
+        assertTrue(input.canReload());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
+    void leavingNormalModeReleasesHeldArrows(String alt) {
+        for (Configuration config : List.of(profile, modifiedArrows)) {
+            var keyboard = windows(true, config);
+            keyboard.type(input.keyboardManager, "+" + alt, "+w", "+e", "-e", "-w", "-" + alt);
+            keyboard.update(0.6);
+            assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+            assertEquals("idle-mode", input.modeController.currentModeName());
+            assertTrue(input.canReload());
+
+            keyboard = windows(true, config);
+            keyboard.type(input.keyboardManager, "+" + alt, "+a", "+tab", "-tab", "-" + alt, "-a");
+            keyboard.update(0.6);
+            assertEquals(List.of("+leftarrow", "-leftarrow", "+" + alt, "+tab", "-tab", "-" + alt),
+                    keyboard.visible);
             assertTrue(input.canReload());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftctrl", "rightshift", "leftwin", "p", "v", ";", "/", "capslock"})
+    void extraKeysCannotStrandArrowsAcrossAltTabOrAltRelease(String extra) {
+        for (Configuration config : List.of(profile, modifiedArrows)) {
+            for (boolean tab : List.of(false, true)) {
+                var keyboard = windows(true, config);
+                keyboard.type(input.keyboardManager, "+leftalt", "+w", "+a", "+" + extra);
+                if (tab)
+                    keyboard.type(input.keyboardManager, "+tab", "-tab");
+                keyboard.type(input.keyboardManager, "-leftalt", "-w", "-a", "-" + extra);
+                keyboard.update(0.6);
+                for (String arrow : List.of("uparrow", "leftarrow")) {
+                    assertEquals(List.of("+" + arrow, "-" + arrow),
+                            keyboard.visible.stream().filter(key -> key.endsWith(arrow)).toList(),
+                            keyboard.visible::toString);
+                }
+                assertFalse(input.mouseManager.moving());
+                assertTrue(input.canReload());
+            }
+        }
+    }
+
+    @Test
+    void clickThenDisableReleasesTheButtonAndAnyNewlyHeldArrow() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+b", "+rightalt", "+w", "-b");
+        assertEquals("idle-mode", input.modeController.currentModeName());
+        keyboard.update(0.6);
+        keyboard.type(input.keyboardManager, "-w", "-rightalt");
+        assertEquals(List.of("pressLeft", "releaseLeft"), output);
+        assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void exitingAnArrowDoesNotReleaseAnUnrelatedPhysicalArrow() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+leftalt", "+w", "+leftarrow", "-leftalt", "-w");
+        assertEquals(List.of("+uparrow", "+leftalt", "+leftarrow", "-uparrow", "-leftalt"),
+                keyboard.visible);
+        keyboard.type(input.keyboardManager, "-leftarrow");
+        assertEquals("-leftarrow", keyboard.visible.getLast());
+        assertTrue(input.canReload());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"f", "c", "f10", "'", "tab"})
+    void temporaryModesDoNotTrapAMouseButtonMovementOrScroll(String modeKey) {
+        for (String key : List.of("m", ",", ".", "b", "w", "j")) {
+            output.clear();
+            var keyboard = windows(true);
+            keyboard.type(input.keyboardManager, "+" + key);
+            if (modeKey.equals("tab"))
+                keyboard.type(input.keyboardManager, "+leftalt");
+            keyboard.type(input.keyboardManager, "+" + modeKey, "-" + key, "-" + modeKey);
+            if (modeKey.equals("tab"))
+                keyboard.type(input.keyboardManager, "-leftalt");
+            assertFalse(input.mouseManager.moving(), key);
+            assertFalse(input.mouseManager.wheeling(), key);
+            assertTrue(input.canReload(), key);
+            String button = switch (key) {
+                case "m", "b" -> "Left";
+                case "," -> "Middle";
+                case "." -> "Right";
+                default -> null;
+            };
+            if (button != null)
+                assertEquals(List.of("press" + button, "release" + button), output, key);
+            else
+                assertTrue(output.isEmpty(), output::toString);
+        }
+    }
+
+    @Test
+    void deliberateDragToggleSurvivesHintsButEndsOnExit() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+n", "-n", "+f", "-f", "+esc", "-esc");
+        assertEquals("normal-mode", input.modeController.currentModeName());
+        assertTrue(input.mouseManager.leftPressing());
+        keyboard.type(input.keyboardManager, "+i", "-i");
+        assertEquals("idle-mode", input.modeController.currentModeName());
+        assertEquals(List.of("pressLeft", "releaseLeft"), output);
+        assertTrue(input.canReload());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
+    void modifiedWasdPassesThroughInIdleAndPreservesModifiersOnArrowsInNormalMode(String alt) {
+        List<String> modifiers = List.of("rightshift", "leftctrl", "rightwin");
+        for (boolean normal : List.of(false, true)) {
+            for (boolean includeAlt : List.of(false, true)) {
+                for (int mask = 0; mask < 8; mask++) {
+                    var keyboard = windows(normal, modifiedArrows);
+                    List<String> chord = new ArrayList<>();
+                    List<String> expected = new ArrayList<>();
+                    for (int i = 0; i < modifiers.size(); i++) {
+                        if ((mask & (1 << i)) != 0) {
+                            chord.add(modifiers.get(i));
+                            expected.add("+" + modifiers.get(i));
+                        }
+                    }
+                    // Exercise both orders, including both Alt keys in either order.
+                    chord.add(alt.equals("leftalt") ? 0 : chord.size(), alt);
+                    if (includeAlt)
+                        chord.add(alt.equals("leftalt") ? "rightalt" : "leftalt");
+                    if (normal && includeAlt)
+                        expected.add("+leftalt");
+                    if (!normal) {
+                        expected.add("+" + alt);
+                        if (includeAlt)
+                            expected.add("+" + chord.getLast());
+                    }
+                    for (String key : chord)
+                        keyboard.type(input.keyboardManager, "+" + key);
+                    String[] letters = {"+w", "-w", "+a", "-a", "+s", "-s", "+d", "-d"};
+                    keyboard.type(input.keyboardManager, letters);
+                    expected.addAll(normal ? List.of("+uparrow", "-uparrow", "+leftarrow", "-leftarrow",
+                            "+downarrow", "-downarrow", "+rightarrow", "-rightarrow") : List.of(letters));
+                    for (String key : chord.reversed()) {
+                        keyboard.type(input.keyboardManager, "-" + key);
+                        if (expected.contains("+" + key))
+                            expected.add("-" + key);
+                    }
+                    assertEquals(expected, keyboard.visible, chord.toString());
+                    assertEquals(normal ? "normal-mode" : "idle-mode", input.modeController.currentModeName());
+                    assertFalse(input.mouseManager.moving());
+                    assertTrue(input.canReload());
+                }
+            }
+        }
+    }
+
+    @Test
+    void bothRemoteAltKeysCanModifyArrows() {
+        var keyboard = windows(true, modifiedArrows);
+        keyboard.injected(input.keyboardManager, "+rightalt", "+leftalt", "+a", "-a", "-leftalt", "-rightalt");
+        assertEquals(List.of("+leftalt", "+leftarrow", "-leftarrow", "-leftalt"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void canChangeModifiersDuringArrowsAndThenUseANativeShortcut() {
+        var keyboard = windows(true, modifiedArrows);
+        keyboard.type(input.keyboardManager, "+leftalt", "+a", "+leftshift");
+        keyboard.update(0.55);
+        keyboard.type(input.keyboardManager, "-a", "-leftshift", "+rightalt", "+d", "-d",
+                "-rightalt", "+s", "-s", "+f", "-f", "-leftalt");
+        assertEquals(List.of("+leftarrow", "+leftshift", "+leftarrow", "-leftarrow", "-leftshift",
+                "+leftalt", "+rightarrow", "-rightarrow", "-leftalt", "+downarrow", "-downarrow",
+                "+leftalt", "+f", "-f", "-leftalt"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void nativeKeyStopsRepeatingAnArrow() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+leftalt", "+a", "+rightshift", "-rightshift", "+f", "-f");
+        keyboard.update(0.6);
+        keyboard.type(input.keyboardManager, "-a", "-leftalt");
+        keyboard.update(0.6);
+        assertEquals(List.of("+leftarrow", "+rightshift", "-rightshift", "+leftalt", "+f", "-f",
+                "-leftarrow", "-leftalt"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void fastModifiedArrowsReleaseCleanlyWithAltUpFirst() {
+        var keyboard = windows(true, modifiedArrows);
+        keyboard.overlap(input.keyboardManager, "+leftctrl", "+leftalt", "+rightalt", "+d",
+                "-rightalt", "-leftalt", "-d", "-leftctrl");
+        keyboard.update(0.6);
+        assertEquals(List.of("+leftctrl", "+leftalt", "+rightarrow", "-rightarrow", "-leftalt", "-leftctrl"),
+                keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void addingWinToAHeldArrowStopsRepeatingBeforeTheWindowCanMove() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+leftalt", "+a", "+leftwin");
+        keyboard.update(0.6);
+        keyboard.type(input.keyboardManager, "-leftwin", "-a", "-leftalt");
+        assertEquals(List.of("+leftarrow", "+leftwin", "-leftwin", "-leftarrow"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void addingCtrlToARepeatingLetterDoesNotTurnItIntoAShortcut() {
+        var keyboard = windows(false);
+        var w = Key.ofName("w");
+        keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(w, true, MacroMoveDestination.OS)), true);
+        keyboard.type(input.keyboardManager, "+leftctrl");
+        keyboard.update(0.6);
+        keyboard.sendInputMoves(List.of(new ResolvedKeyMacroMove(w, false, MacroMoveDestination.OS)), false);
+        keyboard.type(input.keyboardManager, "-leftctrl");
+        assertEquals(List.of("+w", "+leftctrl", "-w", "-leftctrl"), keyboard.visible);
+    }
+
+    @Test
+    void rejectedAltShortcutCannotBecomeCtrlWOrAnUnmodifiedDelete() {
+        for (int accepted : List.of(0, 1)) {
+            var keyboard = windows(false);
+            keyboard.type(input.keyboardManager, "+leftctrl", "+leftalt");
+            keyboard.limitNextSend(accepted);
+            keyboard.type(input.keyboardManager, "+w", "+w", "-leftalt", "+w", "-w", "-leftctrl");
+            assertEquals(accepted == 0 ? List.of("+leftctrl", "-leftctrl") :
+                    List.of("+leftctrl", "+leftalt", "-leftalt", "-leftctrl"), keyboard.visible);
+            keyboard.visible.clear();
+            keyboard.type(input.keyboardManager, "+rightalt");
+            keyboard.limitNextSend(0);
+            keyboard.type(input.keyboardManager, "+del", "-del", "-rightalt", "+w", "-w");
+            assertEquals(List.of("+w", "-w"), keyboard.visible);
+            assertTrue(input.canReload());
+        }
+    }
+
+    @Test
+    void failedNestedModifierCannotLeaveAnUnmodifiedActionOrTrapAnExistingDrag() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+m");
+        keyboard.limitNextSend(0);
+        keyboard.overlap(input.keyboardManager, "+leftalt", "+leftctrl", "+w", "-m");
+        keyboard.mouse(0x0204, 0);
+        keyboard.type(input.keyboardManager, "-leftctrl", "-leftalt", "+w", "-w");
+        keyboard.mouse(0x0205, 0);
+        assertTrue(keyboard.visible.isEmpty(), keyboard.visible::toString);
+        assertEquals(List.of("pressLeft", "releaseLeft"), output);
+        assertTrue(input.canReload());
+        keyboard.type(input.keyboardManager, "+leftalt", "+w", "-w", "-leftalt");
+        assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+    }
+
+    @Test
+    void rejectedAltClickDoesNotSendAPhysicalClickOrItsRelease() {
+        var keyboard = windows(false);
+        keyboard.type(input.keyboardManager, "+leftalt");
+        keyboard.limitNextSend(0);
+        keyboard.mouse(0x0201, 0);
+        keyboard.type(input.keyboardManager, "-leftalt");
+        keyboard.mouse(0x0202, 0);
+        assertTrue(keyboard.visible.isEmpty());
+        keyboard.mouse(0x0201, 0);
+        keyboard.mouse(0x0202, 0);
+        assertEquals(List.of("physical mouse", "physical mouse"), keyboard.visible);
+    }
+
+    @Test
+    void rejectedAltLiftLeavesTheRealAltReleaseIntactAndNeverRepeatsAnArrow() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+leftalt", "+f", "-f");
+        keyboard.limitNextSend(0);
+        keyboard.type(input.keyboardManager, "+a");
+        for (int i = 0; i < 8; i++)
+            keyboard.update(0.6);
+        keyboard.type(input.keyboardManager, "-a", "-leftalt");
+        assertEquals(List.of("+leftalt", "+f", "-f", "-leftalt"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void rejectedRepeatOrReleaseCannotLeaveAnArrowHeld() {
+        for (boolean rejectRepeat : List.of(false, true)) {
+            var keyboard = windows(true);
+            keyboard.type(input.keyboardManager, "+leftalt", "+w");
+            keyboard.limitNextSend(0);
+            if (rejectRepeat)
+                keyboard.update(0.6);
+            keyboard.type(input.keyboardManager, "-w", "-leftalt");
+            keyboard.update(0.6);
+            assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+            assertTrue(input.canReload());
+        }
+    }
+
+    @Test
+    void rejectedNavigationModifierDoesNotSendTheRestOfTheMacro() {
+        var keyboard = windows(true);
+        keyboard.limitNextSend(0);
+        keyboard.type(input.keyboardManager, "+t", "-t");
+        keyboard.update(0.6);
+        assertTrue(keyboard.visible.isEmpty(), keyboard.visible::toString);
+        keyboard.type(input.keyboardManager, "+y", "-y");
+        assertEquals(List.of("+leftalt", "+rightarrow", "-rightarrow", "-leftalt"), keyboard.visible);
+    }
+
+    @Test
+    void anExplicitlyBoundPhysicalArrowStillReleasesItsOwnMacroOutput() {
+        Configuration config = ConfigurationParser.parse(
+                List.of("idle-mode.macro.tap=+uparrow -> +uparrow -uparrow"), LAYOUT);
+        var keyboard = windows(false, config);
+        keyboard.type(input.keyboardManager, "+uparrow", "-uparrow");
+        keyboard.update(0.6);
+        assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void aPhysicalArrowOverlappingTheSameRemapOwnsItsRelease() {
+        var keyboard = windows(true);
+        keyboard.type(input.keyboardManager, "+leftalt", "+w", "+uparrow", "-leftalt", "-w");
+        keyboard.update(0.6);
+        assertEquals(List.of("+uparrow"), keyboard.visible);
+        keyboard.type(input.keyboardManager, "-uparrow");
+        assertEquals(List.of("+uparrow", "-uparrow"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void replacementDuringANativeShortcutDoesNotDisableTheNextBinding() {
+        for (Configuration config : List.of(profile, modifiedArrows)) {
+            var keyboard = windows(true, config);
+            keyboard.type(input.keyboardManager, "+rightalt", "+b");
+            keyboard.injected(input.keyboardManager, "+leftalt");
+            keyboard.type(input.keyboardManager, "-b", "+w", "-w", "-rightalt");
+            keyboard.injected(input.keyboardManager, "-leftalt");
+            assertEquals(List.of("+rightalt", "+b", "-b", "-rightalt",
+                    "+uparrow", "-uparrow"), keyboard.visible);
+            assertTrue(output.isEmpty(), output::toString);
+            assertTrue(input.canReload());
+        }
+    }
+
+    @Test
+    void delayedAltReplacementAfterAnArrowDoesNotActivateTheMenu() {
+        var keyboard = windows(true, modifiedArrows);
+        keyboard.type(input.keyboardManager, "+rightalt", "+a");
+        keyboard.injected(input.keyboardManager, "+leftalt");
+        keyboard.type(input.keyboardManager, "-a", "-rightalt");
+        keyboard.injected(input.keyboardManager, "-leftalt");
+        assertEquals(List.of("+leftarrow", "-leftarrow"), keyboard.visible);
+    }
+
+    @Test
+    void standaloneModifierChordStillSendsAlt() {
+        var keyboard = windows(false);
+        keyboard.type(input.keyboardManager, "+leftalt", "+leftshift", "-leftshift", "-leftalt");
+        assertEquals(List.of("+leftshift", "+leftalt", "-leftshift", "-leftalt"), keyboard.visible);
     }
 
     @ParameterizedTest
@@ -172,6 +558,54 @@ class ShortcutProfileTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"leftalt", "rightalt"})
+    void fastAltShortcutsReachAppsInOrderEvenWhenTheHookIsBusy(String alt) {
+        var keyboard = windows(false);
+        for (String key : List.of("b", "f", "j", "x", "leftarrow")) {
+            for (boolean altUpFirst : List.of(false, true)) {
+                String up = "-" + (altUpFirst ? alt : key);
+                String last = "-" + (altUpFirst ? key : alt);
+                keyboard.overlap(input.keyboardManager, "+" + alt, "+" + key, up, last);
+                assertEquals(List.of("+" + alt, "+" + key, up, last), keyboard.visible);
+                assertTrue(input.canReload());
+                keyboard.visible.clear();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
+    void nestedAltBindingsStillConsumeTheLetterAndKeepAltHidden(String alt) {
+        var keyboard = windows(false);
+        keyboard.overlap(input.keyboardManager, "+" + alt, "+e", "-e", "-" + alt);
+        assertEquals("normal-mode", input.modeController.currentModeName());
+        assertTrue(keyboard.visible.isEmpty(), keyboard.visible::toString);
+        keyboard.overlap(input.keyboardManager, "+" + alt, "+a", "-a", "+b", "-b", "-" + alt);
+        assertEquals(List.of("+leftarrow", "-leftarrow", "+" + alt, "+b", "-b", "-" + alt), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
+    void busyHookCannotReorderNativeShortcutsAroundAnArrow(String alt) {
+        var keyboard = windows(true, modifiedArrows);
+        keyboard.overlap(input.keyboardManager, "+" + alt, "+b", "-b", "+leftctrl", "+a", "-a",
+                "-leftctrl", "+f", "-f", "-" + alt);
+        keyboard.update(0.6);
+        assertEquals(List.of("+" + alt, "+b", "-b", "+leftctrl", "-" + alt, "+leftarrow",
+                "-leftarrow", "-leftctrl", "+" + alt, "+f", "-f", "-" + alt), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @Test
+    void overlappingPhysicalPressesStayInOrderAndOnlyRepeatWhatWasForwarded() {
+        var keyboard = windows(false);
+        keyboard.overlap(input.keyboardManager, "+leftctrl", "+x", "+x", "-x", "-leftctrl");
+        assertEquals(List.of("+leftctrl", "+x", "+x", "-x", "-leftctrl"), keyboard.visible);
+        assertTrue(input.canReload());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"leftalt", "rightalt"})
     void altTabStaysDownThroughRepeatedTabsUntilPhysicalRelease(String alt) {
         var keyboard = windows(false);
         keyboard.type(input.keyboardManager, "+" + alt, "+tab", "-tab");
@@ -184,11 +618,34 @@ class ShortcutProfileTest {
 
     @Test
     void overlappingPhysicalAndRemappedAltStayHiddenForBindings() {
-        var keyboard = windows(false);
-        keyboard.type(input.keyboardManager, "+rightalt", "+leftalt", "+e", "-e",
-                "+a", "-a", "-rightalt", "-leftalt");
+        var keyboard = windows(false, modifiedArrows);
+        keyboard.type(input.keyboardManager, "+rightalt");
+        keyboard.injected(input.keyboardManager, "+leftalt");
+        keyboard.type(input.keyboardManager, "+e", "-e", "+a", "-a", "-rightalt");
+        keyboard.injected(input.keyboardManager, "-leftalt");
         assertEquals(List.of("+leftarrow", "-leftarrow"), keyboard.visible);
         assertEquals("normal-mode", input.modeController.currentModeName());
+    }
+
+    @Test
+    void physicalAltAndItsInjectedReplacementBehaveLikeOneHoldAcrossShortcuts() {
+        for (boolean replacementFirst : List.of(false, true)) {
+            var keyboard = windows(true, modifiedArrows);
+            if (replacementFirst)
+                keyboard.injected(input.keyboardManager, "+leftalt");
+            keyboard.type(input.keyboardManager, "+rightalt");
+            if (!replacementFirst)
+                keyboard.injected(input.keyboardManager, "+leftalt");
+            keyboard.type(input.keyboardManager, "+b", "-b", "+a", "-a", "+f", "-f");
+            if (replacementFirst)
+                keyboard.injected(input.keyboardManager, "-leftalt");
+            keyboard.type(input.keyboardManager, "-rightalt");
+            if (!replacementFirst)
+                keyboard.injected(input.keyboardManager, "-leftalt");
+            assertEquals(List.of("+leftalt", "+b", "-b", "-leftalt", "+leftarrow", "-leftarrow",
+                    "+leftalt", "+f", "-f", "-leftalt"), keyboard.visible);
+            assertTrue(input.canReload());
+        }
     }
 
     @ParameterizedTest
@@ -218,9 +675,9 @@ class ShortcutProfileTest {
         var keyboard = windows(true);
         for (String first : List.of("leftalt", modifier)) {
             String second = first.equals(modifier) ? "leftalt" : modifier;
-            String[] events = {"+" + first, "+" + second, "+w", "-w", "-" + second, "-" + first};
-            keyboard.type(input.keyboardManager, events);
-            assertEquals(List.of(events), keyboard.visible);
+            keyboard.type(input.keyboardManager, "+" + first, "+" + second, "+j", "-j", "-" + second, "-" + first);
+            assertEquals(List.of("+" + modifier, "+leftalt", "+j", "-j", "-" + second, "-" + first),
+                    keyboard.visible);
             keyboard.visible.clear();
         }
     }
@@ -269,12 +726,12 @@ class ShortcutProfileTest {
     }
 
     @Test
-    void windowsGetsTapsAndUnboundKeysButNoActivationOrHintAlt() {
+    void windowsGetsAltTapsAndAltFButNoActivationAlt() {
         var keyboard = windows(false);
         keyboard.type(input.keyboardManager, "+leftalt", "-leftalt", "+rightalt", "+e",
                 "-rightalt", "-e", "+leftalt", "+f", "-f", "-leftalt");
-        assertEquals("ui-hint-mode", input.modeController.currentModeName());
-        assertEquals(List.of("+leftalt", "-leftalt"), keyboard.visible);
+        assertEquals("normal-mode", input.modeController.currentModeName());
+        assertEquals(List.of("+leftalt", "-leftalt", "+leftalt", "+f", "-f", "-leftalt"), keyboard.visible);
     }
 
     @Test
@@ -296,10 +753,10 @@ class ShortcutProfileTest {
     @ValueSource(strings = {
             "leftshift tab", "rightshift w", "leftshift f", "leftshift enter", "rightshift f10",
             "leftctrl c", "rightctrl v", "rightctrl q", "leftctrl f", "leftctrl b",
-            "leftalt j", "rightalt p", "leftalt h", "rightalt f4", "leftalt m",
+            "leftalt j", "rightalt p", "leftalt h", "rightalt f4", "leftalt m", "leftalt f", "rightalt f",
             "leftctrl leftshift t", "rightshift rightctrl esc", "leftctrl leftalt e",
-            "leftshift rightalt f", "leftwin rightshift s", "rightalt leftctrl a",
-            "leftctrl leftshift 2", "leftalt leftshift w", "rightctrl rightshift g"
+            "leftshift rightalt f", "leftwin rightshift s", "rightalt leftctrl j",
+            "leftctrl leftshift 2", "leftalt leftshift j", "rightctrl rightshift g"
     })
     void shortcutAndRepeatStayNativeEvenIfModifiersComeUpFirst(String chord) {
         List<String> keys = List.of(chord.split(" "));
@@ -358,10 +815,10 @@ class ShortcutProfileTest {
         eat("+a", "-a");
         pass("-leftalt");
         assertEquals(List.of("-leftalt", "+leftarrow", "-leftarrow", "+leftalt"), output);
-        pass("+rightalt");
+        pass("+rightalt", "+f", "-f", "-rightalt");
+        assertEquals("normal-mode", input.modeController.currentModeName());
         eat("+f", "-f");
-        pass("-rightalt");
-        assertEquals("ui-hint-mode", input.modeController.currentModeName());
+        assertEquals("hint1-mode", input.modeController.currentModeName());
     }
 
     @Test

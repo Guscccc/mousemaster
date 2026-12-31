@@ -1667,6 +1667,15 @@ public class ComboWatcher {
         refreshPreconditionOnlyMutations();
     }
 
+    // Remember a modifier without starting a sequence while the user is
+    // holding an unrelated application key.
+    PressKeyEventProcessingSet trackPressedPrecondition(Key key) {
+        currentlyPressedComboKeys.add(key);
+        return new PressKeyEventProcessingSet(new HashMap<>(Map.of(
+                PressKeyEventProcessingSet.dummyCombo,
+                PressKeyEventProcessing.partOfPressedComboPreconditionOnly())), new HashMap<>());
+    }
+
     public boolean isCurrentModePressedPreconditionKey(Key key) {
         return currentModePressedPreconditionKeys.contains(key);
     }
