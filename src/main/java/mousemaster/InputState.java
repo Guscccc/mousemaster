@@ -107,6 +107,7 @@ final class InputState {
         modeController.start(previous == null ? null : previous.modeController);
         platform.setPassThroughShortcutModifiers(
                 configuration.passThroughShortcutModifiers());
+        platform.setKeyboardHookPriorityApps(configuration.keyboardHookPriorityApps());
         platform.reset(mouseManager, keyboardManager,
                 configuration.modeMap(),
                 zoomManager,

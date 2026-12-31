@@ -56,6 +56,20 @@ https://github.com/petoncle/mousemaster/assets/39304282/2dadbfa0-1270-41ff-9e18-
    configuration. If you have ideas for a better configuration that
    you would like to share, I'd love to hear from you.
 
+If a remote desktop client takes over keyboard input when its window gains focus,
+add its executable name to your Windows profile. For example, UU Remote uses
+`windows.keyboard-hook-priority-apps=GameViewer.exe`. Multiple names or app aliases
+can be separated with spaces. The list is empty by default. Mousemaster gives
+its local bindings priority while a listed window is in front and passes
+unmatched keys on to the client. The previous hook order returns on focus loss.
+
+Some clients take keyboard control again when the connection finishes. Mousemaster
+checks for a change to the top child window and retries at increasing intervals
+for 32 seconds after the window gains focus or its top child changes. Moving
+with the keyboard during connection setup keeps these retries active. A key
+pressed before recovery may reach the remote desktop. If a slow connection
+still takes control, refocus the remote window.
+
 ### macOS
 
 macOS support is new and testers are wanted: if you try it, please report what does and does not

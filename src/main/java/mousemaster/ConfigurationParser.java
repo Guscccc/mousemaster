@@ -383,6 +383,7 @@ public class ConfigurationParser {
         Set<Key> passThroughShortcutModifiers = Set.of();
         int targetPracticeBenchmarkTrials =
                 TargetPracticeConfiguration.DEFAULT_BENCHMARK_TRIALS;
+        Set<App> keyboardHookPriorityApps = Set.of();
         Set<App> inputCaptureApps = Set.of();
         List<Set<Key>> inputCaptureReleaseComboKeyGroups = List.of();
         ComboMoveDuration defaultComboMoveDuration =
@@ -464,8 +465,12 @@ public class ConfigurationParser {
                         1, TargetPracticeConfiguration.MAX_BENCHMARK_TRIALS);
                 continue;
             }
+            else if (propertyKey.equals("windows.keyboard-hook-priority-apps")) {
+                keyboardHookPriorityApps = parseApps(propertyValue, appAliases);
+                continue;
+            }
             else if (propertyKey.equals("input-capture.apps")) {
-                inputCaptureApps = parseInputCaptureApps(propertyValue, appAliases);
+                inputCaptureApps = parseApps(propertyValue, appAliases);
                 continue;
             }
             else if (propertyKey.equals("input-capture.release-combo")) {
@@ -679,14 +684,13 @@ public class ConfigurationParser {
                                .stream()
                                .map(keyResolver::resolve)
                                .collect(Collectors.toSet()),
-                Set.copyOf(passThroughShortcutModifiers),
+                Set.copyOf(passThroughShortcutModifiers), keyboardHookPriorityApps,
                 new InputCaptureConfiguration(inputCaptureApps,
                         inputCaptureReleaseComboKeyGroups),
                 new TargetPracticeConfiguration(targetPracticeBenchmarkTrials));
     }
 
-    private static Set<App> parseInputCaptureApps(String value,
-                                                   Map<String, AppAlias> appAliases) {
+    private static Set<App> parseApps(String value, Map<String, AppAlias> appAliases) {
         return appAliasPattern.matcher(value)
                               .results()
                               .map(result -> result.group(1) != null ?

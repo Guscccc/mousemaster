@@ -10,6 +10,7 @@ public record Configuration(
         Set<String> initiallySetVariables, Set<Key> virtualKeys,
         Set<Key> initiallyPressedVirtualKeys,
         Set<Key> passThroughShortcutModifiers,
+        Set<App> keyboardHookPriorityApps,
         InputCaptureConfiguration inputCapture,
         TargetPracticeConfiguration targetPractice) {
 

@@ -29,6 +29,9 @@ public interface Platform extends ModeListener {
     /** Platform-specific shortcut modifiers whose chords bypass Mousemaster. */
     default void setPassThroughShortcutModifiers(Set<Key> modifiers) {}
 
+    /** Applications that install a keyboard hook each time they take focus. */
+    default void setKeyboardHookPriorityApps(Set<App> apps) {}
+
     default ProcessMemorySnapshot processMemorySnapshot() {
         return ProcessMemorySnapshot.unavailable();
     }

@@ -72,7 +72,8 @@ public class WindowsPlatform implements Platform {
     private volatile LeftButtonPressListener leftButtonPressListener =
             LeftButtonPressListener.NOOP;
     private final Map<Key, AtomicReference<Double>> currentlyPressedNotEatenKeys = new HashMap<>();
-    private WinUser.HHOOK keyboardHook;
+    private final WindowsKeyboardHooks keyboardHooks = new WindowsKeyboardHooks(
+            new WindowsKeyboardHooks.SystemHooks(), this::keyboardHookCallback);
     private WinUser.HHOOK mouseHook;
     private volatile int keyboardHookThreadId;
     private final Queue<FutureTask<Void>> inputStateUpdates =
@@ -87,7 +88,6 @@ public class WindowsPlatform implements Platform {
      * anymore after about 30 minutes.
      */
     private WinUser.LowLevelMouseProc mouseHookCallback;
-    private WinUser.LowLevelKeyboardProc keyboardHookCallback;
     private WinNT.HANDLE singleInstanceMutex;
     private final WinUser.MSG msg = new WinUser.MSG();
     private final Object lifecycleLock = new Object();
@@ -136,6 +136,10 @@ public class WindowsPlatform implements Platform {
         killProcessIfConsoleIsGone(delta);
         overlay.setWaitForZoomBeforeRepainting(false);
         runInputStateUpdate(() -> {
+            synchronized (lifecycleLock) {
+                if (!shutdown)
+                    keyboardHooks.update(System.nanoTime());
+            }
             keyboard.update(delta);
             recoverStaleInjectedUnhandledKeys();
             sanityCheckCurrentlyPressedKeys(delta);
@@ -360,7 +364,7 @@ public class WindowsPlatform implements Platform {
             mousePositionListeners.forEach(
                     listener -> listener.mouseMoved(mousePosition.x, mousePosition.y));
         overlay.setMessagePump(this::pumpEvents);
-        if (keyboardHookCallback == null)
+        if (keyboardHookThread == null)
             installHooks();
     }
 
@@ -381,6 +385,14 @@ public class WindowsPlatform implements Platform {
         if (!setProcessDpiAwarenessContextResult)
             logger.info("Unable to SetProcessDpiAwarenessContext: error code = " +
                         dpiAwarenessErrorCode);
+    }
+
+    @Override
+    public void setKeyboardHookPriorityApps(Set<App> apps) {
+        synchronized (lifecycleLock) {
+            if (!shutdown)
+                keyboardHooks.configure(apps);
+        }
     }
 
     private void installHooks() {
@@ -406,13 +418,7 @@ public class WindowsPlatform implements Platform {
                 // Force creation of this thread's message queue before the main thread
                 // is allowed to call PostThreadMessage.
                 User32.INSTANCE.PeekMessage(new WinUser.MSG(), null, 0, 0, 0);
-                WinDef.HMODULE hMod = Kernel32.INSTANCE.GetModuleHandle(null);
-                keyboardHookCallback = WindowsPlatform.this::keyboardHookCallback;
-                keyboardHook = User32.INSTANCE.SetWindowsHookEx(WinUser.WH_KEYBOARD_LL,
-                        keyboardHookCallback, hMod, 0);
-                if (keyboardHook == null)
-                    throw new IllegalStateException(
-                            "Unable to install keyboard hook " + Native.getLastError());
+                keyboardHooks.install();
                 logger.trace("Installed keyboard hook successfully");
             }
             catch (RuntimeException e) {
@@ -600,14 +606,14 @@ public class WindowsPlatform implements Platform {
 
     @Override
     public void shutdown() {
+        boolean keyboardHookUnhooked;
         synchronized (lifecycleLock) {
             if (shutdown)
                 return;
             shutdown = true;
+            keyboardHookUnhooked = keyboardHooks.shutdown();
         }
         mouse.showCursor(); // Just in case we are shutting down while cursor is hidden.
-        boolean keyboardHookUnhooked =
-                User32.INSTANCE.UnhookWindowsHookEx(keyboardHook);
         boolean mouseHookUnhooked = User32.INSTANCE.UnhookWindowsHookEx(mouseHook);
         for (FutureTask<Void> task; (task = inputStateUpdates.poll()) != null;)
             task.cancel(false);
@@ -801,7 +807,7 @@ public class WindowsPlatform implements Platform {
             }
         }
         // Finish dispatch before the next hook can send a replacement key.
-        return ExtendedUser32.INSTANCE.CallNextHookEx(keyboardHook, nCode, wParam, info);
+        return ExtendedUser32.INSTANCE.CallNextHookEx(null, nCode, wParam, info);
     }
 
     private boolean processUserKey(WindowsKeyboardInput.Stroke stroke) {

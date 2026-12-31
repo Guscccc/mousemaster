@@ -18,8 +18,6 @@ public class WindowsActiveAppFinder implements ActiveAppFinder {
     private static final long MIN_POLL_INTERVAL_NANOS = 1_000_000L;
     private static final long CACHE_DURATION_NANOS = 2_000_000_000L;
 
-    private final IntByReference processId = new IntByReference();
-    private final byte[] executableNameBytes = new byte[1024];
     String lastExecutableName;
     private String lastIgnoredExecutableName;
     private boolean lastAttemptFailed;
@@ -41,27 +39,8 @@ public class WindowsActiveAppFinder implements ActiveAppFinder {
             foregroundWindow == cachedForegroundWindow &&
             now - activeAppCachedAtNanos < CACHE_DURATION_NANOS)
             return cachedActiveApp;
-        User32.INSTANCE.GetWindowThreadProcessId(hwnd, processId);
-        WinNT.HANDLE processHandle = Kernel32.INSTANCE.OpenProcess(
-                Kernel32.PROCESS_QUERY_INFORMATION | Kernel32.PROCESS_VM_READ,
-                false, processId.getValue());
-        if (processHandle == null) {
-            if (!lastAttemptFailed)
-                logger.info("Unable to find the name of the active app");
-            lastAttemptFailed = true;
-            lastExecutableName = null;
-            return null;
-        }
-        int executableNameLength;
-        try {
-            executableNameLength = ExtendedPsapi.INSTANCE.GetModuleBaseNameA(
-                    processHandle, null, executableNameBytes,
-                    executableNameBytes.length);
-        }
-        finally {
-            Kernel32.INSTANCE.CloseHandle(processHandle);
-        }
-        if (executableNameLength == 0) {
+        String name = executableName(hwnd);
+        if (name == null) {
             if (!lastAttemptFailed)
                 logger.info("Unable to find the name of the active app");
             lastAttemptFailed = true;
@@ -69,7 +48,7 @@ public class WindowsActiveAppFinder implements ActiveAppFinder {
             return null;
         }
         lastAttemptFailed = false;
-        String executableName = Native.toString(executableNameBytes).replace(" ", "");
+        String executableName = name.replace(" ", "");
         WinDef.RECT windowRect = WindowsOverlay.windowRectExcludingShadow(hwnd);
         if (windowRect.right - windowRect.left == 0 ||
             windowRect.bottom - windowRect.top == 0) {
@@ -109,6 +88,27 @@ public class WindowsActiveAppFinder implements ActiveAppFinder {
         cachedActiveApp = new App(executableName);
         activeAppCachedAtNanos = now;
         return cachedActiveApp;
+    }
+
+    // A hook must match the actual window, even when activeApp() would
+    // return the last visible app during a focus transition.
+    static String executableName(WinDef.HWND hwnd) {
+        IntByReference processId = new IntByReference();
+        if (User32.INSTANCE.GetWindowThreadProcessId(hwnd, processId) == 0)
+            return null;
+        WinNT.HANDLE processHandle = Kernel32.INSTANCE.OpenProcess(
+                Kernel32.PROCESS_QUERY_INFORMATION | Kernel32.PROCESS_VM_READ,
+                false, processId.getValue());
+        if (processHandle == null)
+            return null;
+        try {
+            byte[] name = new byte[1024];
+            return ExtendedPsapi.INSTANCE.GetModuleBaseNameA(processHandle, null,
+                    name, name.length) == 0 ? null : Native.toString(name);
+        }
+        finally {
+            Kernel32.INSTANCE.CloseHandle(processHandle);
+        }
     }
 
     private static String windowSizeAndPosition(WinDef.RECT rect) {

@@ -43,7 +43,9 @@ class ShortcutProfileTest {
             output.add(method.getName());
         return method.getReturnType() == boolean.class ? false : null;
     });
+    private Set<?> keyboardHookPriorityApps;
     private final Platform platform = stub(Platform.class, (proxy, method, args) -> switch (method.getName()) {
+        case "setKeyboardHookPriorityApps" -> keyboardHookPriorityApps = (Set<?>) args[0];
         case "clock" -> clock;
         case "activeAppFinder" -> (ActiveAppFinder) () -> new App("test.exe");
         case "screens" -> (Screens) () -> Set.of(new Screen(new Rectangle(0, 0, 1920, 1080), 96, 1));
@@ -90,6 +92,11 @@ class ShortcutProfileTest {
         pass("-leftalt");
         assertEquals("normal-mode", input.modeController.currentModeName());
         assertTrue(output.isEmpty(), output::toString);
+    }
+
+    @Test
+    void onlyUuRemoteGetsKeyboardPriorityInTheWindowsProfile() {
+        assertEquals(Set.of(new App("GameViewer.exe")), keyboardHookPriorityApps);
     }
 
     private void pass(String... events) {
